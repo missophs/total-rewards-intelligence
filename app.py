@@ -43,18 +43,19 @@ with st.expander("Words we use — in plain English (open this any time)"):
  "- **Pay band / pay range:** the lowest to the highest pay for a job at a given level. Every job has one, and everyone can see it.\n"
  "- **Pay position (called a compa-ratio):** where someone's pay sits compared with the middle of their pay range. 1.00 means exactly at the middle, 0.90 means 10% below the middle, 1.10 means 10% above it.\n"
  "- **Adjusted pay gap:** the pay gap that is left after we account for job, level, place of work, time in the job, and work performance. It is the gap we cannot explain with those fair reasons.\n"
+ "- **Middle pay (called the median):** line everyone in a group up from lowest pay to highest — the middle pay is the pay of the person in the exact middle. We use the middle, not the average, because a few very high earners pull an average up.\n"
  "- **Equity (two meanings):** (1) fairness — people paid fairly for the same work; (2) a stock or ownership award — a piece of the company given to an employee on top of salary.\n"
  "- **Vesting:** stock awards are earned a piece at a time over a set number of years. You only keep the pieces you have earned if you leave.\n"
  "- **Fully-loaded cost:** the true total cost of employing people — pay, plus benefits, plus the taxes and other costs the company must pay on top.\n"
  "- **Market drift:** how fast pay in the outside job market is rising. If market pay rises and ours does not, our pay falls behind.\n"
  "- **Regression:** a standard math check that compares like with like — people in the same job, at the same level, in the same place — so a pay gap is not just a mix of different jobs.")
 
-tabs = st.tabs(["1. Overview for Leaders","2. Jobs, Levels & Career Paths","3. Fair Pay & Open Pay Ranges",
+tabs = st.tabs(["1. Overview","2. Jobs, Levels & Career Paths","3. Fair Pay & Open Pay Ranges",
  "4. Check a Job Offer","5. Compare Pay & Look Ahead","6. Yearly Pay Raises & the Budget",
  "7. Leader What-If Planner","8. Money View for Finance","9. Ask the Numbers / Manager Helper","10. How the Computer Help Works & the Rules"])
 
 with tabs[0]:
-    st.subheader("The headline for leaders: a small pay gap we can fix — and a bigger problem underneath it: who gets promoted")
+    st.subheader("The headline: a small pay gap we can fix — and a bigger problem underneath it: who gets promoted")
     # Two rows (3 cards, then 2) so each card is wide enough for its full
     # number to sit on one line without breaking in the middle.
     c=st.columns(3)
@@ -64,13 +65,14 @@ with tabs[0]:
     c2=st.columns(2)
     stat_card(c2[0], "Cost to fix the pay gap:", fmt(M["cost_to_fix"]), f"({M['cost_pct_payroll']:.2f}% of all pay)")
     stat_card(c2[1], "People paid inside their pay range:", f"{M['pct_in_band']:.1f}%")
-    st.write(f"**The five headline numbers, written out in full:** {M['headcount']:,} people work here. "
+    st.write(f"**The five headline numbers are:** {M['headcount']:,} people work here. "
              f"The total cost of all pay and benefits is {fmt(M['total_labor_cost'])}. "
              f"The pay gap left after accounting for job differences is {M['adjusted_gap_pct']:.1f}%. "
              f"The cost to fix the pay gap is {fmt(M['cost_to_fix'])} ({M['cost_pct_payroll']:.2f}% of all pay). "
              f"{M['pct_in_band']:.1f}% of people are paid inside their pay range.")
     st.caption("“Total cost” means the fully-loaded cost — pay plus benefits plus the taxes and other costs the company pays on top of pay.")
     st.write(f"**What we found:** If you just compare the middle man's pay with the middle woman's pay (the raw gap, with nothing accounted for), the gap is {M['raw_gap_pct']:.1f}%. "
+             f"Here is what 'middle' means: line up all the men from lowest pay to highest — the man in the exact middle is paid {fmt(M['median_base_male'])}. The middle woman, found the same way, is paid {fmt(M['median_base_female'])}. We use the middle, not the average, because a few very high earners pull an average up. "
              f"Once we account for the kind of job, the level, the place of work, time in the job, and performance, {M['explained_pct']:.1f} points of that gap are explained by people doing different jobs at different levels — "
              f"leaving a gap of **{M['adjusted_gap_pct']:.1f}%** that those fair reasons do not explain. "
              f"Women hold senior jobs (level 6 and above) at {M['promo_female']:.1f}% vs {M['promo_male']:.1f}% for men — so who gets promoted, not just what people are paid, needs a close look. "
@@ -78,14 +80,14 @@ with tabs[0]:
     st.markdown("#### How we got here — step by step")
     st.markdown(
      f"1. **The people are made up for this demo.** Northbridge Group and its {M['headcount']:,} staff are invented — the jobs, levels, places of work, and pay were made up to look like a real company, so no real person's pay is shown.\n"
-     f"2. **First, the simple comparison.** We compared the middle man's pay with the middle woman's pay, with nothing else accounted for. That starting gap (called the raw gap) is {M['raw_gap_pct']:.1f}%.\n"
+     f"2. **First, the simple comparison.** We compared the middle man's pay with the middle woman's pay, with nothing else accounted for. 'Middle' means: line up all the men from lowest pay to highest, and the man in the exact middle is paid {fmt(M['median_base_male'])}; line up the women the same way, and the woman in the exact middle is paid {fmt(M['median_base_female'])}. We use the middle, not the average, because a few very high earners pull an average up. That starting gap (called the raw gap) is {M['raw_gap_pct']:.1f}%.\n"
      f"3. **Then we accounted for fair reasons, one by one.** We used a statistical check (called regression) that holds these things equal: the kind of job, the level, the place of work, time in the job, and work performance. {M['explained_pct']:.1f} points of the starting gap were explained by those fair reasons — mostly people doing different jobs at different levels.\n"
      f"4. **What was left is the gap that matters most.** After those fair reasons, a gap of {M['adjusted_gap_pct']:.1f}% is left that they do not explain.\n"
      f"5. **Then we checked group by group.** For every group of people in the same kind of job at the same level, we measured the gap and flagged every group where it is 5% or more. That flagged {len(M['triage'])} groups — they are listed on the Fair Pay page, each marked 'Fix the pay', 'Write down the reason', or 'Explained'.\n"
      f"6. **Then we priced the fix, person by person.** For the groups marked 'Fix the pay', we worked out a raise for each woman in the group equal to that group's unexplained gap — never taking anyone above the top of her pay range. We added the cost of bringing everyone paid below the low end of their range up to that low end. Added together, the fix costs {fmt(M['cost_to_fix'])} ({M['cost_pct_payroll']:.2f}% of all pay).\n"
      f"7. **We checked the rest of pay the same way.** Who holds the senior jobs (level 6 and above — the promotion check), who gets overtime, who gets bonuses, and who gets stock awards, all compared like with like.\n\n"
-     "**The honest part:** in a real company, these same steps run on real payroll records, and a person reviews every flagged group before anyone's pay changes. The computer flags and prices; people decide.")
-    st.markdown("#### Board memo written by the computer from the numbers above (read and edit it before you use it)")
+    )
+    st.markdown("#### Board memo — a draft written from the numbers above. Read it and change anything you want before you use it.")
     st.info(f"Recommendation: approve {fmt(M['cost_to_fix'])} ({M['cost_pct_payroll']:.2f}% of all base pay) this cycle to (1) bring {M['below_min_n']} employees up to the low end of their pay range and "
             f"(2) fix the groups marked 'Fix the pay' on the Fair Pay page. For groups marked 'Write down the reason,' write down the fair business reason for the gap. Also look again at who gets overtime "
             f"(men in levels 1–4 earn overtime worth {M['overtime_pct_male']:.1f}% of their base pay vs {M['overtime_pct_female']:.1f}% for women) and at stock awards for senior staff "

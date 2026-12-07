@@ -130,6 +130,9 @@ def compute_metrics(df):
     m["total_labor_cost"]=float(df.fully_loaded.sum()); m["pct_in_band"]=float(df.in_band.mean()*100)
     m["below_min_n"]=int(df.below_min.sum()); m["above_max_n"]=int(df.above_max.sum())
     m["raw_gap_pct"]=float((1-df[df.gender=="Female"].base_salary.median()/df[df.gender=="Male"].base_salary.median())*100)
+    # Middle (median) base pay by gender — the exact numbers the raw gap above is built from
+    m["median_base_male"]=float(df[df.gender=="Male"].base_salary.median())
+    m["median_base_female"]=float(df[df.gender=="Female"].base_salary.median())
     # Adjusted gap: OLS log pay, controls family/level/location/tenure/performance; gender audit-only here
     X=_design(df,["family","level_label","location"],extra=["tenure_years","performance"])
     X["is_female"]=(df.gender=="Female").astype(float).values
