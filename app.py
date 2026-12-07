@@ -5,7 +5,7 @@ AI recommends; a human always approves. AI never changes anyone's pay.
 """
 import numpy as np, pandas as pd, streamlit as st
 from data_engine import (build_architecture, generate_employees, compute_metrics,
-                         band_for, leveler_suggest, clean_title, FAMILIES, LOCATIONS)
+                         band_for, leveler_suggest, clean_title, FAMILIES, LOCATIONS, LOAD_FACTOR)
 
 st.set_page_config(page_title="Total Rewards Intelligence — Northbridge Group", layout="wide")
 
@@ -36,8 +36,8 @@ st.markdown("**Start here:** Northbridge Group is a made-up company with "
  f"**{M['headcount']:,} employees** in many kinds of work — Operations, Clinical, Manufacturing, Sales, Customer Service and more, not just tech. "
  "This app does in minutes what used to take a pay team weeks: it sets job levels and pay ranges, checks pay for fairness, "
  "checks job offers before they go out, looks ahead to how market pay is moving, and turns it all into a plan that company leaders and the finance chief can act on. "
- "**How the computer help (the AI) helps:** it tidies up and levels jobs, flags problems, makes a best guess at fair pay, splits a limited budget in the smartest order, and writes the first draft of the words — "
- "always from numbers it actually worked out. A person approves every pay decision; the computer never changes anyone's pay on its own.")
+ "**How this system helps (the AI):** it tidies up and levels jobs, flags problems, makes a best guess at fair pay, splits a limited budget in the smartest order, and writes the first draft of the words — "
+ "always from numbers it actually worked out. A person approves every pay decision; the system never changes anyone's pay on its own.")
 with st.expander("Words we use — in plain English (open this any time)"):
     st.markdown(
  "- **Pay band / pay range:** the lowest to the highest pay for a job at a given level. Every job has one, and everyone can see it.\n"
@@ -52,7 +52,7 @@ with st.expander("Words we use — in plain English (open this any time)"):
 
 tabs = st.tabs(["1. Overview","2. Jobs, Levels & Career Paths","3. Fair Pay & Open Pay Ranges",
  "4. Check a Job Offer","5. Compare Pay & Look Ahead","6. Yearly Pay Raises & the Budget",
- "7. Leader What-If Planner","8. Money View for Finance","9. Ask the Numbers / Manager Helper","10. How the Computer Help Works & the Rules"])
+ "7. Leader What-If Planner","8. Money View for Finance","9. Ask the Numbers / Manager Helper","10. How This System Works & the Rules"])
 
 with tabs[0]:
     st.subheader("The headline: a small pay gap we can fix — and a bigger problem underneath it: who gets promoted")
@@ -90,7 +90,7 @@ with tabs[0]:
     st.info(f"Recommendation: approve {fmt(M['cost_to_fix'])} ({M['cost_pct_payroll']:.2f}% of all base pay) this cycle to (1) bring {M['below_min_n']} employees up to the low end of their pay range and "
             f"(2) fix the groups marked 'Fix the pay' on the Fair Pay page. For groups marked 'Write down the reason,' write down the fair business reason for the gap. Also look again at who gets overtime "
             f"(men in levels 1–4 earn overtime worth {M['overtime_pct_male']:.1f}% of their base pay vs {M['overtime_pct_female']:.1f}% for women) and at stock awards for senior staff "
-            f"(women's middle stock award is {M['equity_gap_pct']:.1f}% below men's middle stock award), and check the rules for promotion into level 6 and above. Time saved by the computer help: the fairness check, the costing, and this first draft all come straight from the live numbers, not put together by hand.")
+            f"(women's middle stock award is {M['equity_gap_pct']:.1f}% below men's middle stock award), and check the rules for promotion into level 6 and above. Time saved by this system: the fairness check, the costing, and this first draft all come straight from the live numbers, not put together by hand.")
 
 with tabs[1]:
     st.subheader("Every job has a level, a pay range, and a written path to the next level")
@@ -99,19 +99,34 @@ with tabs[1]:
          "1. **Start with the middle pay for a level.** Level 1 starts from a set amount, and the middle pay grows by the same step (times 1.27) for each level up to Level 8.\n"
          "2. **Adjust for the kind of job and the place.** Some kinds of work pay more in the outside market, and some places cost more to live in, so the middle pay is raised or lowered by a set percentage for the kind of job and for the place of work. The ranges on this page use one standard place (Remote US) so levels can be compared fairly; a real person's own range uses the place where they work.\n"
          "3. **Build the range around the middle.** The low end is 85% of the middle and the top end is 115% of the middle — the same rule for every job, so no range is made up on its own.\n"
-         "4. **Add the level's bonus and stock.** The bonus aim (as a % of base pay) and the stock award range are set by level in one table — higher levels get a bigger share of their pay from bonus and stock.\n"
-         "5. **Write the job down.** The description, the decisions the person owns, the skills needed, and the 'ready for the next level' checklist are written for each level, so what a promotion takes is the same for everyone.\n"
+         "4. **Add the level's bonus and stock, where the level is eligible.** Bonuses start at Level 5 — levels 1–4 are not eligible for a bonus. Stock awards start at Level 6, and they are not guaranteed: some people at Level 6 and above get one and some do not. The bonus aim (as a % of base pay) and the stock award range are set by level in one table — higher levels get a bigger share of their pay from bonus and stock.\n"
+         "5. **Write the job down.** The description, the decisions the person owns, the skills needed, and what a person must show to be ready for the next level is written for each level, so what a promotion takes is the same standard for everyone.\n"
         )
     fam=st.selectbox("Kind of job (job family)", list(FAMILIES))
     _steps=["1","2","3","4","5A","5B","6","7","8"]
     step=st.select_slider("Level (1 = entry level, 8 = top executive level; Level 5 has two steps: 5A Director, then 5B Senior Director)", options=_steps, value="3")
+    st.write("Only Level 5 has two steps: 5A Director and 5B Senior Director. Every other level has one step.")
     row=arch[(arch.family==fam)&(arch["step"]==step)].iloc[0]
     st.write(f"**{row.title_example} (Level {step})** — {row.jd_summary}")
     if step in ("5A","5B"):
         st.write("**Director and Senior Director sit in the same pay range.** Senior Directors usually sit in the top half of the range.")
     st.write(f"**Years of experience (a guide, not a rule):** {row.experience_guide}")
-    cc=st.columns(4); stat_card(cc[0], "Low end of the pay range:",fmt(row.band_min)); stat_card(cc[1], "Middle of the pay range:",fmt(row.band_mid)); stat_card(cc[2], "Top end of the pay range:",fmt(row.band_max)); stat_card(cc[3], "Yearly bonus aim (% of base pay):",f"{row.bonus_target_pct}%")
-    st.write(f"**Typical stock / ownership award for this level:** {fmt(row.equity_guideline_low)} – {fmt(row.equity_guideline_high)}  |  **The work:** {row.responsibilities}  |  **Decisions this person makes on their own:** {row.decisions_owned}")
+    cc=st.columns(4); stat_card(cc[0], "Low end of the pay range:",fmt(row.band_min)); stat_card(cc[1], "Middle of the pay range:",fmt(row.band_mid)); stat_card(cc[2], "Top end of the pay range:",fmt(row.band_max)); stat_card(cc[3], "Yearly bonus aim (% of base pay):",f"{row.bonus_target_pct}%" if row.bonus_target_pct else "Not eligible — bonuses start at Level 5")
+    if row.level>=6:
+        st.write(f"**Typical stock / ownership award for this level:** {fmt(row.equity_guideline_low)} – {fmt(row.equity_guideline_high)}. Stock awards are not guaranteed — some people at this level get one and some do not.")
+    else:
+        st.write("**Stock / ownership award for this level:** Not eligible — stock awards start at Level 6, and are not guaranteed.")
+    st.write(f"**The work:** {row.responsibilities}  |  **Decisions this person makes on their own:** {row.decisions_owned}")
+    st.markdown("#### What this job really costs the company")
+    _bonus_amt = row.band_mid*row.bonus_target_pct/100 if row.bonus_target_pct else 0
+    _pay_total = row.band_mid + _bonus_amt
+    _load_amt = _pay_total*(LOAD_FACTOR-1)
+    _total_cost = _pay_total*LOAD_FACTOR
+    st.write(f"**Pay at the middle of the range:** {fmt(row.band_mid)}")
+    if row.bonus_target_pct:
+        st.write(f"**Bonus aim ({row.bonus_target_pct}% of pay):** {fmt(_bonus_amt)}")
+    st.write(f"**Benefits, payroll taxes and other employer costs:** about another 32 cents for every $1 of pay — {fmt(_load_amt)} on this job.")
+    st.write(f"**Total cost for this job: {fmt(_total_cost)} a year.** This is an estimate, worked out the same way as the Money View for Finance page: pay (plus the bonus aim, where this level can get one) with about another 32 cents per $1 added for benefits, payroll taxes and other employer costs.")
     st.write(f"**Skills needed:** {row.skills}"); st.write(f"**Doing this job well looks like:** {row.success_looks_like}")
     if step!="8":
         nxt_step=_steps[_steps.index(step)+1]
@@ -119,10 +134,20 @@ with tabs[1]:
         st.markdown("#### What changes at the next level")
         st.write(f"**Level {step}:** {row.responsibilities} **Level {nxt_step}:** {nxt.responsibilities}")
         st.write(f"**Years of experience (a guide, not a rule):** Level {step} is {row.experience_guide}; Level {nxt_step} is {nxt.experience_guide}.")
-        st.write(f"**Being ready for Level {nxt_step} \u2014 tick what the person can already show:**")
-        _ready = [st.checkbox(x, key=f"r{i}") for i, x in enumerate(row.readiness_checklist.split("; "))]
-        st.caption(f"{sum(_ready)} of {len(_ready)} ticked so far.")
+        st.write(f"**To move up to Level {nxt_step}, a person must show:**")
+        for _crit in row.readiness_checklist.split("; "):
+            st.markdown(f"- {_crit}")
         st.write(f"**Ways to build those skills and close the gap:** {row.development_actions}")
+    st.markdown(f"#### Job titles in {fam}")
+    st.write("Every step in this department, with the years of experience that usually go with it and the pay range for the step. These ranges use one standard place (Remote US) so the steps can be compared fairly; a real person's own range uses the place where they work.")
+    _step_order_tbl = {s: i for i, s in enumerate(_steps)}
+    _fam_table = arch[arch.family==fam].sort_values("step", key=lambda col: col.map(_step_order_tbl))
+    titles_table = pd.DataFrame({
+        "Step": [f"Level {r.step}" for r in _fam_table.itertuples()],
+        "Job title": [r.title_example for r in _fam_table.itertuples()],
+        "Years of experience (a guide, not a rule)": [r.experience_guide for r in _fam_table.itertuples()],
+        "Pay range (low \u2013 top)": [f"{fmt(r.band_min)} \u2013 {fmt(r.band_max)}" for r in _fam_table.itertuples()]})
+    st.dataframe(titles_table, use_container_width=True, hide_index=True)
     st.markdown("#### Job Leveler — pick or type a job title, add the job description, and get a suggested level with the reasons why")
     st.caption("Time saved: a fast first pass at leveling job titles and descriptions. How it works, in plain words: it looks for words that point to the size of the job (like 'manages a team' or 'sets strategy') and shows you which words drove the answer. A person always confirms the level.")
     _step_order = {st_: i for i, st_ in enumerate(["1","2","3","4","5A","5B","6","7","8"])}
@@ -142,7 +167,7 @@ with tabs[1]:
     if st.button("Suggest a level for this job"):
         lv,reasons=leveler_suggest(f"{used_title}. {desc_text}"); st.success(f"Suggested level for \u201c{used_title}\u201d: Level {lv} — because: {'; '.join(reasons)}.")
     st.markdown("#### Same job, written many different ways")
-    st.write("In a real company's files, one job gets typed in many ways. If the names do not match, the same job looks like different jobs and pay cannot be compared fairly. The computer matches them up:")
+    st.write("In a real company's files, one job gets typed in many ways. If the names do not match, the same job looks like different jobs and pay cannot be compared fairly. This system matches them up:")
     _samples = ["SR OPS SPECIALIST","Sr. Ops Spec.","OPERATIONS SPECIALST III","ops specialist (senior)","Snr Specialist - Operations"]
     _cleaned = [clean_title(x) for x in _samples]
     messy=pd.DataFrame({"How it was typed in the file":_samples,
@@ -158,7 +183,7 @@ with tabs[2]:
          "2. **Split the starting gap.** The starting (raw) gap minus the gap left over after step 1 is the part explained by fair reasons; what is left is the part those reasons do not explain.\n"
          "3. **Check group by group.** Every group with at least 8 women and 8 men in the same kind of job at the same level is measured. A gap of 5% or more is flagged. It is marked 'Explained' if the men in the group have been in the job much longer (2.5 years or more), 'Write down the reason' for a smaller gap with some time difference, and 'Fix the pay' otherwise.\n"
          "4. **Price the fix person by person.** People below the low end of their range are costed up to that low end. Women in 'Fix the pay' groups are costed a raise equal to their group's gap, never above the top of their range. The two costs are added together.\n"
-         "5. **Check the rest of pay the same way.** Overtime (levels 1–4), bonuses, and stock awards (level 6 and above) are each compared between men and women using the middle amount for each group.\n"
+         "5. **Check the rest of pay the same way.** Overtime (levels 1–4), bonuses (level 5 and above — the only levels that can get a bonus), and stock awards (level 6 and above) are each compared between men and women using the middle amount for each group.\n"
         )
     st.write(f"Raw gap (nothing accounted for) {M['raw_gap_pct']:.1f}% → the part explained by kind of job, level, place, time in the job, and performance: {M['explained_pct']:.1f} points → **the gap left over, which those fair reasons do not explain: {M['adjusted_gap_pct']:.1f}%** (for women; for non-binary staff: {M['adjusted_gap_nb_pct']:.1f}% — that group is small, so this number is less certain). How we worked it out: a standard math check (called regression) that compares people in the same kind of job, at the same level, in the same place. Gender is used only to check for fairness here — never to set anyone's pay.")
     st.write(f"**Are people paid inside their published pay range?** {M['below_min_n']} people are below the low end, {M['above_max_n']} are above the top end, and {M['pct_in_band']:.1f}% are inside their range.")
@@ -182,7 +207,7 @@ with tabs[3]:
          "2. **Spread the stock over 4 years.** Stock is earned a piece at a time (called vesting): 25% a year, with nothing in the first year (a 1-year cliff). The table then shows the award at half value, at the expected value, and at double, so a bad, middle, and good case can be seen side by side.\n"
          "3. **Check a planned offer against the range.** The Offer Checker looks up the pay range for that kind of job, level, and place of work — built the same way as on the Jobs page.\n"
          "4. **Check it against the people already here.** It works out what share of current staff in the same kind of job at the same level are paid less than the planned offer, so an offer near the very top stands out.\n"
-         "5. **Flag it in plain words.** Inside the range, below it (a fairness and legal risk), or above it (needs a senior sign-off). A person must approve any offer outside the range — the computer only warns.\n"
+         "5. **Flag it in plain words.** Inside the range, below it (a fairness and legal risk), or above it (needs a senior sign-off). A person must approve any offer outside the range — the system only warns.\n"
         )
     def offer(prefix, base_default):
         st.markdown(f"**{prefix}**")
@@ -199,17 +224,17 @@ with tabs[3]:
     scen=pd.DataFrame({"What happens to the stock value":["Falls by half (bad case)","Stays as expected (middle case)","Doubles (good case)"],
                        "Offer A — stock award over 4 years":[e1*.5,e1,e1*2],"Offer B — stock award over 4 years":[e2*.5,e2,e2*2]})
     st.dataframe(scen, use_container_width=True); st.caption("These are simple 'what if the stock is worth less or more' examples for this demo — including the effect of the company selling new shares, which makes each existing share worth a smaller slice of the company (called dilution). They are not predictions. Taxes differ from person to person and place to place, so get personal tax advice; this tool shows totals before tax only.")
-    st.markdown("#### Offer Checker — the computer checks a planned offer before it goes out")
+    st.markdown("#### Offer Checker — this system checks a planned offer before it goes out")
     of=st.selectbox("Kind of job for the offer", list(FAMILIES), key="of"); ol=st.slider("Level for the offer",1,8,4,key="ol"); oloc=st.selectbox("Place of work for the offer", list(LOCATIONS), key="oloc")
     amt=st.number_input("Planned base salary", value=100000, step=1000)
     mn,mid,mx=band_for(of,ol,oloc); peers=df[(df.family==of)&(df.level==ol)]
     pct=float((peers.base_salary<amt).mean()*100) if len(peers) else 0
     verdict="INSIDE THE PAY RANGE" if mn<=amt<=mx else "BELOW THE PAY RANGE — a fairness and legal risk" if amt<mn else "ABOVE THE PAY RANGE — needs a senior sign-off and could create a fairness problem"
-    st.warning(f"**{verdict}.** The pay range for {of} at Level {ol} in {oloc} is {fmt(mn)}–{fmt(mx)} (middle {fmt(mid)}). This offer is higher than {pct:.0f}% of the people who already do that job at that level — in other words, {pct:.0f} out of every 100 of them are paid less than this. Why the computer flagged it: where the offer sits in the range, and how it compares with current staff, are what drive this check. An offer outside the range, or near the very top, can create a brand-new fairness problem, so a person must approve it.")
+    st.warning(f"**{verdict}.** The pay range for {of} at Level {ol} in {oloc} is {fmt(mn)}–{fmt(mx)} (middle {fmt(mid)}). This offer is higher than {pct:.0f}% of the people who already do that job at that level — in other words, {pct:.0f} out of every 100 of them are paid less than this. Why this system flagged it: where the offer sits in the range, and how it compares with current staff, are what drive this check. An offer outside the range, or near the very top, can create a brand-new fairness problem, so a person must approve it.")
 
 with tabs[4]:
     st.subheader(f"A simple, honest pay-guessing tool beats the usual rough guess — and it gives a range, not one made-up-exact number")
-    st.caption("Comparing our pay with the outside market is called benchmarking. Here a computer program learns the pattern in our own pay (machine learning — it finds what drives pay in our data) and uses it to guess a fair salary for a job.")
+    st.caption("Comparing our pay with the outside market is called benchmarking. Here the system learns the pattern in our own pay (machine learning — it finds what drives pay in our data) and uses it to guess a fair salary for a job.")
     st.write(f"**Our pay-guessing tool (its technical name is a Ridge model — a simple, steady kind of pattern-finder), taught on our own data just now, and never given gender, race, or age to learn from:** on jobs it had not seen before (a held-back test set), its guess was off by about {fmt(M['model_mae'])} on average (technical name for that average miss: MAE). It explains the pattern in pay well — a goodness score of {M['model_r2']:.3f} out of 1.000 (technical name: R-squared; 1.000 would be perfect) — compared with the usual rough guess (just using the middle pay of people in the same job and level), which was off by about {fmt(M['baseline_mae'])} on average. {M['top_drivers']}")
     with st.expander("How the numbers on this page were worked out"):
         st.markdown(
@@ -229,7 +254,7 @@ with tabs[4]:
     drift=st.select_slider("How much outside market pay rises", ["+3%","+5%","+8%"])
     dmult=float(drift.strip("+%"))/100
     fall=int(((df.band_min*(1+dmult))>df.base_salary).sum())
-    st.write(f"If pay ranges rise by **{drift}** to keep up with the market and people's pay does not move, **{fall} employees** would drop below the low end of their new range. At risk of being caught up by new hires today: **{M['compression_risk_n']}** long-serving employees are paid below the middle pay position of new starters in the same kind of job at the same level (called pay compression — it is unfair and it pushes good people to leave). How the computer worked this out: it moved every pay range up by the market rise, then checked every single employee again — everyone counted, not a sample.")
+    st.write(f"If pay ranges rise by **{drift}** to keep up with the market and people's pay does not move, **{fall} employees** would drop below the low end of their new range. At risk of being caught up by new hires today: **{M['compression_risk_n']}** long-serving employees are paid below the middle pay position of new starters in the same kind of job at the same level (called pay compression — it is unfair and it pushes good people to leave). How the system worked this out: it moved every pay range up by the market rise, then checked every single employee again — everyone counted, not a sample.")
 
 with tabs[5]:
     st.subheader("The budget splitter: a limited pot of raise money goes first to the problems that carry the most risk")
@@ -238,7 +263,7 @@ with tabs[5]:
         st.markdown(
          "1. **Work out the size of the pot.** The budget % you choose is multiplied by all base pay added together — that is the total money available for this year's raises and fixes.\n"
          "2. **Price the must-fix problems first.** Bringing everyone up to the low end of their range is priced person by person, then the 'Fix the pay' fairness groups are priced the same way (both from the Fair Pay page).\n"
-         "3. **Share the money out in a set order.** First: people below the low end of their range. Second: the 'Fix the pay' groups. Third: whatever is left goes to raises for strong work. The order is written down and approved by a person — the computer does not choose it.\n"
+         "3. **Share the money out in a set order.** First: people below the low end of their range. Second: the 'Fix the pay' groups. Third: whatever is left goes to raises for strong work. The order is written down and approved by a person — the system does not choose it.\n"
          "4. **Show what is still missing.** If the pot runs out, the page shows exactly how much of the fix is left unfunded, so leaders can see the choice they are making.\n"
         )
     pct=st.slider("Raise budget (% of all base pay)",0.0,6.0,3.0,0.25)
@@ -284,7 +309,7 @@ with tabs[7]:
     st.dataframe(bud_show, use_container_width=True)
     st.caption("A cost center is the budget code a team's costs are charged to. 'Difference from plan' (called a variance) shows how far expected cost sits above or below the planned budget, as a percentage.")
     pool_shares=2_000_000; annual_grant_shares=310_000  # demo assumptions, stated
-    st.write(f"**Stock pool (made-up figures for this demo, stated openly):** 2,000,000 shares are set aside for employee stock awards; awards use up about 310,000 shares a year (how fast the pool is used up is called the burn rate) → **about {pool_shares/annual_grant_shares:.1f} years ({pool_shares/annual_grant_shares*12:.0f} months)** of stock left at the current speed. How the computer helps finance: it flags unusual pay and the budget differences in the table above straight from the numbers, instead of someone hunting for them by hand. Run-rate — what a cost works out to over a full year at the current pace — is the basis for the yearly figures on this page.")
+    st.write(f"**Stock pool (made-up figures for this demo, stated openly):** 2,000,000 shares are set aside for employee stock awards; awards use up about 310,000 shares a year (how fast the pool is used up is called the burn rate) → **about {pool_shares/annual_grant_shares:.1f} years ({pool_shares/annual_grant_shares*12:.0f} months)** of stock left at the current speed. How this system helps finance: it flags unusual pay and the budget differences in the table above straight from the numbers, instead of someone hunting for them by hand. Run-rate — what a cost works out to over a full year at the current pace — is the basis for the yearly figures on this page.")
 
 with tabs[8]:
     st.subheader("Ask questions and get answers taken only from this app's numbers — every answer shows the numbers it used")
@@ -305,23 +330,29 @@ with tabs[8]:
     st.write("“I want to walk you through your pay, your pay range, and what the next level looks like. Your pay range is published, where you sit in it is based on your level, your experience, and how well you are doing, and here is the written path — and the plan to build the skills — for the next level. If anything looks wrong, we will look at it together.”")
     emp=st.selectbox("Pick an employee to see their one-page pay-and-benefits summary", df.employee_id.head(50))
     e=df[df.employee_id==emp].iloc[0]
-    st.info(f"{e.employee_id} — {e.family}, {e.level_label}, {e.location}: base pay {fmt(e.base_salary)} (pay range {fmt(e.band_min)}–{fmt(e.band_max)}; pay position {e.compa_ratio:.2f} — that means their pay is {e.compa_ratio:.2f} times the middle of the range, so 1.00 would be exactly at the middle), bonus {fmt(e.bonus)}, overtime {fmt(e.overtime)}, stock / ownership award {fmt(e.equity_grant_value)} (earned a piece at a time over 4 years — called vesting), benefits score {e.benefits_score} out of 100. Whole pay package, one-year view: {fmt(e.total_rewards)}.")
+    _stmt=[f"{e.employee_id} — {e.family}, {e.level_label}, {e.location}: base pay {fmt(e.base_salary)} (pay range {fmt(e.band_min)}–{fmt(e.band_max)}; pay position {e.compa_ratio:.2f} — that means their pay is {e.compa_ratio:.2f} times the middle of the range, so 1.00 would be exactly at the middle)"]
+    if e.level>=5: _stmt.append(f"bonus {fmt(e.bonus)}")
+    _stmt.append(f"overtime {fmt(e.overtime)}")
+    if e.level>=6 and e.equity_grant_value>0: _stmt.append(f"stock / ownership award {fmt(e.equity_grant_value)} (earned a piece at a time over 4 years — called vesting)")
+    elif e.level>=6: _stmt.append("no stock / ownership award this time (stock awards start at Level 6 and are not guaranteed)")
+    _stmt.append(f"benefits score {e.benefits_score} out of 100. Whole pay package, one-year view: {fmt(e.total_rewards)}.")
+    st.info(", ".join(_stmt))
 
 with tabs[9]:
-    st.subheader("Computer help you can defend: what it uses, what it never uses, and a person in charge at every step")
+    st.subheader("Help from this system that you can defend: what it uses, what it never uses, and a person in charge at every step")
     st.write("**Fact sheet about the pay-guessing tool (called a model card):** the facts it is allowed to use are the kind of job, the level, the place of work, time in the job, and work performance. **Never used to set pay:** gender, race or background, and age — those are used only to *check* whether outcomes are fair. Fairness checks run on this data: the like-for-like pay-gap check (a regression — a math check that compares people in the same job, level, and place), sorting groups with a gap of 5% or more into 'Fix the pay / Write down the reason / Explained,' comparing who gets promoted, and comparing overtime and stock awards. The results are the worked-out numbers on the Fair Pay page.")
-    st.write("**A person is always in charge (called human-in-the-loop):** the computer suggests, flags problems, and writes first drafts. A person approves every job offer, every pay fix, and every promotion. The computer never changes anyone's pay, never sends a pay summary on its own, and every suggestion it makes is written down in the list below.")
+    st.write("**A person is always in charge (called human-in-the-loop):** the system suggests, flags problems, and writes first drafts. A person approves every job offer, every pay fix, and every promotion. The system never changes anyone's pay, never sends a pay summary on its own, and every suggestion it makes is written down in the list below.")
     st.markdown("**How we check the checker — step by step:**")
     st.markdown(
      "1. **Check what the tool is allowed to see.** Before any results are trusted, we confirm the pay-guessing tool was never given gender, race, or age to set pay — those are used only to check outcomes for fairness.\n"
      "2. **Test its guesses on people it has never seen.** The tool is scored on a held-back group of staff, and we publish how far off it was on average, next to the usual rough guess, so a worse tool could not hide.\n"
      "3. **Run the fairness checks and compare.** The like-for-like pay gap, the group-by-group flags at 5% or more, and the promotion, overtime, and stock-award checks must all tell the same story as the Fair Pay page — they use the same shared workings.\n"
-     "4. **A person reviews every flag.** No pay changes on a computer's say-so: a person looks at each flagged group, each offer warning, and each fix before anything is approved.\n"
-     "5. **Write it all down.** Every suggestion the computer makes in this session is listed in the table below (called an audit trail), with the numbers behind it and where it stands, so it can be checked later.")
-    st.markdown("**Words used on this page — in plain English:** a *model card* is a short fact sheet about a computer tool: what it uses, what it never uses, and how it was checked. *Regression* is a math check that compares like with like. An *audit trail* is a written record of who suggested what, and what was decided, so it can be checked later.")
+     "4. **A person reviews every flag.** No pay changes on the system's say-so: a person looks at each flagged group, each offer warning, and each fix before anything is approved.\n"
+     "5. **Write it all down.** Every suggestion the system makes in this session is listed in the table below (called an audit trail), with the numbers behind it and where it stands, so it can be checked later.")
+    st.markdown("**Words used on this page — in plain English:** a *model card* is a short fact sheet about a tool in this system: what it uses, what it never uses, and how it was checked. *Regression* is a math check that compares like with like. An *audit trail* is a written record of who suggested what, and what was decided, so it can be checked later.")
     st.markdown("**Pay-openness laws — general information only, not legal advice:** New York, California, Colorado, Washington, and Illinois require pay ranges in many job adverts. The European Union's Pay Transparency Directive brings in reporting of gender pay gaps, and a joint, detailed pay review where a gap of 5% or more cannot be explained by fair reasons (starting in stages from 2027). Ask a lawyer to check the current law for every place you employ people.")
-    trail=pd.DataFrame([{"What the computer suggests":"Approve the money to fix pay","Numbers behind it":f"Cost to fix {fmt(M['cost_to_fix'])}","Where it stands":"Waiting for a person to approve"},
-                        {"What the computer suggests":"Look again at the 'Fix the pay' groups","Numbers behind it":f"{len(M['triage'])} groups with a gap of 5% or more","Where it stands":"Waiting for a person to approve"},
-                        {"What the computer suggests":"Check the rules for promotion into level 6 and above","Numbers behind it":f"Women {M['promo_female']:.1f}% vs men {M['promo_male']:.1f}% in level 6+ jobs","Where it stands":"Waiting for a person to approve"}])
+    trail=pd.DataFrame([{"What the system suggests":"Approve the money to fix pay","Numbers behind it":f"Cost to fix {fmt(M['cost_to_fix'])}","Where it stands":"Waiting for a person to approve"},
+                        {"What the system suggests":"Look again at the 'Fix the pay' groups","Numbers behind it":f"{len(M['triage'])} groups with a gap of 5% or more","Where it stands":"Waiting for a person to approve"},
+                        {"What the system suggests":"Check the rules for promotion into level 6 and above","Numbers behind it":f"Women {M['promo_female']:.1f}% vs men {M['promo_male']:.1f}% in level 6+ jobs","Where it stands":"Waiting for a person to approve"}])
     st.dataframe(trail, use_container_width=True)
     st.caption("Where the ideas came from (methods only, rebuilt in our own words, except for the projects marked MIT, which allow re-use): Comp Decoder, Comparator (MIT), Tanzil-Ali-Rizvi pay-equity-audit, jeremyboyd pay_equity, JoeAbad salary-benchmarking (MIT). Every Northbridge number is made up for this demo.")

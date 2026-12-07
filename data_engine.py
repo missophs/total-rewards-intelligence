@@ -12,6 +12,7 @@ from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
 
 SEED = 42
+LOAD_FACTOR = 1.32  # fully-loaded cost: pay x 1.32 (about another 32 cents per $1 for benefits, payroll taxes and other employer costs) — the one load used by the CFO page and the Page 2 job-cost line
 FAMILIES = {
  "Operations":1.00,"Sales & Business Development":1.08,"Customer Service":0.88,
  "Clinical / Healthcare":1.12,"Manufacturing":0.92,"Finance & Accounting":1.10,
@@ -67,9 +68,9 @@ def build_architecture():
     for fam in FAMILIES:
         for lvl in range(1,9):
             mn,mid,mx = band_for(fam,lvl)  # Remote US reference bands
-            bonus = {1:0,2:5,3:8,4:10,5:15,6:20,7:30,8:45}[lvl]
-            eq_lo = 0 if lvl<4 else int(mid*{4:0.10,5:0.20,6:0.35,7:0.60,8:1.0}[lvl])
-            eq_hi = 0 if lvl<4 else int(mid*{4:0.20,5:0.40,6:0.65,7:1.10,8:1.80}[lvl])
+            bonus = {1:0,2:0,3:0,4:0,5:15,6:20,7:30,8:45}[lvl]  # no bonus before Level 5
+            eq_lo = 0 if lvl<6 else int(mid*{6:0.35,7:0.60,8:1.0}[lvl])  # stock starts at Level 6
+            eq_hi = 0 if lvl<6 else int(mid*{6:0.65,7:1.10,8:1.80}[lvl])
             variants = ["A","B"] if lvl==5 else [""]
             for var in variants:
                 step = f"5{var}" if lvl==5 else str(lvl)
@@ -124,7 +125,7 @@ def generate_employees(n=2500):
         if gender[i]=="Female": pos -= 0.030
         if gender[i]=="Non-binary": pos -= 0.020
         base = float(np.clip(mid*pos, mid*0.70, mid*1.30))
-        bonus_pct = {1:0,2:5,3:8,4:10,5:15,6:20,7:30,8:45}[lv]/100
+        bonus_pct = {1:0,2:0,3:0,4:0,5:15,6:20,7:30,8:45}[lv]/100  # bonuses start at Level 5
         bonus = base*bonus_pct*rng.uniform(0.7,1.15)
         overtime = 0.0
         if lv<=4:  # hourly-heavy lower levels: overtime gap (men get more OT)
@@ -132,7 +133,11 @@ def generate_employees(n=2500):
         eq = 0.0
         if lv>=4:
             guideline_mid = mid*{4:0.15,5:0.30,6:0.50,7:0.85,8:1.40}[lv]
-            eq = guideline_mid*rng.uniform(0.5,1.3)*(0.82 if gender[i]=="Female" and lv>=6 else 1.0)
+            eq_draw = rng.uniform(0.5,1.3)  # draw kept for every level 4+ so the data stream is unchanged
+            # Stock awards start at Level 6 and are not guaranteed: at Level 6+,
+            # about 3 in 4 people (draw up to 1.1 of the 0.5-1.3 range) get one.
+            if lv>=6 and eq_draw<=1.1:
+                eq = guideline_mid*eq_draw*(0.82 if gender[i]=="Female" else 1.0)
         benefits_score = int(np.clip(rng.normal(72,12),30,100))
         rows.append(dict(employee_id=f"NB-{1000+i}", family=fam, level=lv, level_label=f"L{lv}",
             location=loc, gender=gender[i], race_ethnicity=race[i], age_band=age_band[i],
@@ -146,7 +151,7 @@ def generate_employees(n=2500):
     df["below_min"]=df.base_salary<df.band_min; df["above_max"]=df.base_salary>df.band_max
     df["total_cash"]=df.base_salary+df.bonus+df.overtime
     df["total_rewards"]=df.total_cash+df.equity_grant_value/4  # 1yr vest slice
-    df["fully_loaded"]=df.total_rewards*1.32  # demo load: benefits, payroll taxes, etc.
+    df["fully_loaded"]=df.total_rewards*LOAD_FACTOR  # demo load: benefits, payroll taxes, etc.
     return df
 
 def _design(df, cols, extra=None):

@@ -1,7 +1,7 @@
 # Total Rewards Intelligence — Northbridge Group (a made-up company)
 
 A demo built for **Melissa Weiss's portfolio**. It brings the whole pay system
-into one place, with computer help (AI) doing the heavy lifting so people save
+into one place, with this system (AI) doing the heavy lifting so people save
 time:
 
 - checking pay for fairness, and saying the pay ranges out loud (open pay)
@@ -15,16 +15,16 @@ time:
   the finance chief
 - a question-and-answer helper that only uses this app's own numbers, plus
   words a manager can use in a pay conversation
-- a clear page on how the computer help works, what it never uses, and the
+- a clear page on how this system works, what it never uses, and the
   rules a person must follow
 
 **Every number is made up.** Northbridge Group is an invented company with
 about 2,500 made-up employees, created the same way every time from a fixed
 starting point (a "seed"), so the results do not change between runs. No real
-person or company is described. All of the computer help runs on the same
+person or company is described. All of this system's work runs on the same
 machine as the app, using free, well-known tools (scikit-learn, numpy,
 pandas) — no paid services and no secret keys — so it works free on
-Streamlit Community Cloud. The computer suggests and writes first drafts;
+Streamlit Community Cloud. The system suggests and writes first drafts;
 a person approves every pay decision.
 
 ## How the headline numbers are worked out (the method, in plain English)
@@ -44,6 +44,8 @@ a person approves every pay decision.
    never above the top of a pay range, plus bringing everyone below the low
    end of their range up to it — $2,285,333 in total (0.97% of all pay).
    Promotions, overtime, bonuses, and stock awards are checked the same way.
+   Bonuses start at Level 5 (levels 1–4 are not eligible); stock awards
+   start at Level 6 and are not guaranteed.
 6. Every page of the app also carries its own short "How the numbers on
    this page were worked out" box, specific to that page's method.
 
