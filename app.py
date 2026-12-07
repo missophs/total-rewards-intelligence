@@ -332,9 +332,15 @@ with tabs[8]:
     st.info(answers[q])
     st.markdown("#### Words a manager can use (written for you — a talk track)")
     st.write("“I want to walk you through your pay, your pay range, and what the next level looks like. Your pay range is published, where you sit in it is based on your level, your experience, and how well you are doing, and here is the written path — and the plan to build the skills — for the next level. If anything looks wrong, we will look at it together.”")
-    emp=st.selectbox("Pick an employee to see their one-page pay-and-benefits summary", df.employee_id.head(50))
+    st.caption("Names are made up for this demo, like everything else about Northbridge.")
+    def _emp_label(eid):
+        r=df[df.employee_id==eid].iloc[0]
+        _core=arch[(arch.family==r.family)&(arch.level==int(r.level))].iloc[0].title_example.split(" — ")[0]
+        return f"{r['name']} — {_core}, {r.family}, Level {int(r.level)} ({r.employee_id})"
+    emp=st.selectbox("Pick an employee to see their one-page pay-and-benefits summary", df.employee_id.head(50), format_func=_emp_label)
     e=df[df.employee_id==emp].iloc[0]
-    _stmt=[f"{e.employee_id} — {e.family}, {e.level_label}, {e.location}: base pay {fmt(e.base_salary)} (pay range {fmt(e.band_min)}–{fmt(e.band_max)}; pay position {e.compa_ratio:.2f} — that means their pay is {e.compa_ratio:.2f} times the middle of the range, so 1.00 would be exactly at the middle)"]
+    st.markdown(f"#### {e['name']} ({e.employee_id})")
+    _stmt=[f"{e['name']} — {e.family}, {e.level_label}, {e.location}: base pay {fmt(e.base_salary)} (pay range {fmt(e.band_min)}–{fmt(e.band_max)}; pay position {e.compa_ratio:.2f} — that means their pay is {e.compa_ratio:.2f} times the middle of the range, so 1.00 would be exactly at the middle)"]
     if e.level>=5: _stmt.append(f"bonus {fmt(e.bonus)}")
     _stmt.append(f"overtime {fmt(e.overtime)}")
     if e.level>=6 and e.equity_grant_value>0: _stmt.append(f"stock / ownership award {fmt(e.equity_grant_value)} (earned a piece at a time over 4 years — called vesting)")

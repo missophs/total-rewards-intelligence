@@ -12,6 +12,42 @@ from sklearn.compose import ColumnTransformer
 from sklearn.pipeline import Pipeline
 
 SEED = 42
+# Fictional employee names: a broad, mixed set of first and last names.
+# Combined and sampled WITHOUT replacement (see generate_employees) so all
+# 2,500 employees get a unique name. Names are drawn from a separate random
+# stream, so adding them cannot change any pay number.
+FIRST_NAMES = ["James","Mary","John","Patricia","Robert","Jennifer","Michael","Linda","William","Elizabeth",
+ "David","Barbara","Richard","Susan","Joseph","Jessica","Thomas","Sarah","Charles","Karen","Daniel","Nancy",
+ "Matthew","Lisa","Anthony","Betty","Mark","Margaret","Donald","Sandra","Steven","Ashley","Paul","Kimberly",
+ "Andrew","Emily","Kevin","Michelle","Brian","Dorothy","George","Amanda","Timothy","Deborah","Ronald","Stephanie",
+ "Kenneth","Rebecca","Jason","Laura","Jeffrey","Sharon","Ryan","Cynthia","Jacob","Kathleen","Gary","Amy",
+ "Nicholas","Angela","Eric","Shirley","Jonathan","Anna","Stephen","Brenda","Larry","Pamela","Justin","Emma",
+ "Scott","Nicole","Brandon","Helen","Benjamin","Samantha","Samuel","Katherine","Raymond","Christine","Gregory","Debra",
+ "Frank","Rachel","Alexander","Carolyn","Patrick","Janet","Jack","Maria","Dennis","Olivia","Jerry","Heather",
+ "Priya","Arjun","Ananya","Vikram","Deepa","Rohan","Kavita","Aditya","Wei","Fang","Jing","Mei","Lei","Hiroshi",
+ "Yuki","Kenji","Aiko","Haruto","Sakura","Ren","Min-jun","Seo-yeon","Ji-woo","Hyun","Fatima","Ahmed","Layla",
+ "Omar","Yasmin","Zara","Hassan","Amira","Kofi","Kwame","Abena","Chidi","Ngozi","Amara","Ife","Tunde","Mateo",
+ "Lucia","Sofia","Diego","Carmen","Valentina","Santiago","Alejandro","Fernanda","Ivan","Olga","Dmitri","Natasha",
+ "Alexei","Katya","Lars","Ingrid","Sven","Astrid","Anders","Freya","Nils","Elin","Pierre","Camille","Jean",
+ "Claire","Louis","Chloe","Hans","Greta","Lukas","Jonas","Mia","Finn","Lena"]
+LAST_NAMES = ["Smith","Johnson","Williams","Brown","Jones","Garcia","Miller","Davis","Rodriguez","Martinez",
+ "Hernandez","Lopez","Gonzalez","Wilson","Anderson","Thomas","Taylor","Moore","Jackson","Martin","Lee","Perez",
+ "Thompson","White","Harris","Sanchez","Clark","Ramirez","Lewis","Robinson","Walker","Young","Allen","King",
+ "Wright","Scott","Torres","Nguyen","Hill","Flores","Green","Adams","Nelson","Baker","Hall","Rivera","Campbell",
+ "Mitchell","Carter","Roberts","Gomez","Phillips","Evans","Turner","Diaz","Parker","Cruz","Edwards","Collins",
+ "Reyes","Stewart","Morris","Morales","Murphy","Cook","Rogers","Gutierrez","Ortiz","Morgan","Cooper","Peterson",
+ "Bailey","Reed","Kelly","Howard","Ramos","Kim","Cox","Ward","Richardson","Watson","Brooks","Chavez","Wood",
+ "Bennett","Gray","Mendoza","Ruiz","Hughes","Price","Alvarez","Castillo","Sanders","Patel","Myers","Long",
+ "Ross","Foster","Jimenez","Powell","Jenkins","Perry","Russell","Sullivan","Bell","Coleman","Butler","Henderson",
+ "Barnes","Fisher","Vasquez","Simmons","Romero","Jordan","Patterson","Alexander","Reynolds","Hamilton","Graham",
+ "Chen","Wang","Liu","Zhang","Yang","Huang","Wu","Zhou","Park","Choi","Kang","Cho","Yoon","Shin","Jang",
+ "Tanaka","Suzuki","Takahashi","Watanabe","Yamamoto","Nakamura","Kobayashi","Ito","Kato","Yoshida","Kumar",
+ "Singh","Sharma","Verma","Khan","Ali","Ahmed","Hassan","Ibrahim","Mohammed","Okafor","Adeyemi","Nwosu","Osei",
+ "Mensah","Boateng","Santos","Silva","Costa","Ferreira","Oliveira","Souza","Lima","Pereira","Fernandez","Herrera",
+ "Medina","Castro","Rojas","Delgado","Aguilar","Novak","Kovacs","Horvat","Nagy","Szabo","Toth","Varga","Larsen",
+ "Hansen","Pedersen","Lindqvist","Andersson","Karlsson","Nilsson","Johansson","Eriksson","Larsson","Dubois",
+ "Moreau","Laurent","Leroy","Simon","Michel","Fischer","Weber","Schneider","Wagner","Becker","Hoffmann","Schmidt",
+ "Muller","Rossi","Russo","Greco","Marino","Bianchi","Ferrari","Conti","O'Brien","Walsh","O'Connor","Byrne","Doyle"]
 LOAD_FACTOR = 1.32  # fully-loaded cost: pay x 1.32 (about another 32 cents per $1 for benefits, payroll taxes and other employer costs) — the one load used by the CFO page and the Page 2 job-cost line
 FAMILIES = {
  "Operations":1.00,"Sales & Business Development":1.08,"Customer Service":0.88,
@@ -146,6 +182,13 @@ def generate_employees(n=2500):
             benefits_score=benefits_score, band_min=mn, band_mid=mid, band_max=mx,
             department=f"{fam} — {loc}", cost_center=f"CC-{abs(hash(fam))%9+1}00"))
     df=pd.DataFrame(rows)
+    # Fictional names, drawn from a SEPARATE random stream (its own seed), so
+    # every pay figure above stays bit-identical to the data before names
+    # were added. Sampled without replacement: every name is unique.
+    name_rng = np.random.default_rng(SEED + 1000)
+    combos = list(dict.fromkeys(f"{f} {l}" for f in FIRST_NAMES for l in LAST_NAMES))
+    picks = name_rng.permutation(len(combos))[:len(df)]
+    df.insert(1, "name", [combos[i] for i in picks])
     df["compa_ratio"]=df.base_salary/df.band_mid
     df["in_band"]=(df.base_salary>=df.band_min)&(df.base_salary<=df.band_max)
     df["below_min"]=df.base_salary<df.band_min; df["above_max"]=df.base_salary>df.band_max
