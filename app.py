@@ -111,11 +111,15 @@ with tabs[1]:
     if step in ("5A","5B"):
         st.write("**Director and Senior Director sit in the same pay range.** Senior Directors usually sit in the top half of the range.")
     st.write(f"**Years of experience (a guide, not a rule):** {row.experience_guide}")
-    cc=st.columns(4); stat_card(cc[0], "Low end of the pay range:",fmt(row.band_min)); stat_card(cc[1], "Middle of the pay range:",fmt(row.band_mid)); stat_card(cc[2], "Top end of the pay range:",fmt(row.band_max)); stat_card(cc[3], "Yearly bonus aim (% of base pay):",f"{row.bonus_target_pct}%" if row.bonus_target_pct else "Not eligible — bonuses start at Level 5")
+    cc=st.columns(3); stat_card(cc[0], "Low end of the pay range:",fmt(row.band_min)); stat_card(cc[1], "Middle of the pay range:",fmt(row.band_mid)); stat_card(cc[2], "Top end of the pay range:",fmt(row.band_max))
+    cc2=st.columns(2)
+    stat_card(cc2[0], "Yearly bonus aim (% of base pay):",f"{row.bonus_target_pct}%" if row.bonus_target_pct else "None — starts at Level 5")
     if row.level>=6:
-        st.write(f"**Typical stock / ownership award for this level:** {fmt(row.equity_guideline_low)} – {fmt(row.equity_guideline_high)}. Stock awards are not guaranteed — some people at this level get one and some do not.")
+        stat_card(cc2[1], "Typical stock / ownership award for this level:",f"{fmt(row.equity_guideline_low)} – {fmt(row.equity_guideline_high)}","Stock awards are not guaranteed — some people at this level get one and some do not.")
     else:
-        st.write("**Stock / ownership award for this level:** Not eligible — stock awards start at Level 6, and are not guaranteed.")
+        stat_card(cc2[1], "Typical stock / ownership award for this level:","None — starts at Level 6")
+    if not row.bonus_target_pct or row.level<6:
+        st.caption("Bonuses start at Level 5. Stock awards start at Level 6, and are not guaranteed.")
     st.write(f"**The work:** {row.responsibilities}  |  **Decisions this person makes on their own:** {row.decisions_owned}")
     st.markdown("#### What this job really costs the company")
     _bonus_amt = row.band_mid*row.bonus_target_pct/100 if row.bonus_target_pct else 0
