@@ -78,14 +78,49 @@ with tabs[0]:
              f"Women hold senior jobs (level 6 and above) at {M['promo_female']:.1f}% vs {M['promo_male']:.1f}% for men — so who gets promoted, not just what people are paid, needs a close look. "
              f"{M['below_min_n']} people are paid below the low end of their pay range, and {M['compression_risk_n']} long-serving staff are at risk of being caught up or passed by newer hires paid almost the same (called pay compression).")
     st.markdown("#### How we got here — step by step")
+    st.markdown(f"Northbridge Group and its {M['headcount']:,} staff are invented — the jobs, levels, places of work, and pay were made up to look like a real company, so no real person's pay is shown.")
     st.markdown(
-     f"1. Northbridge Group and its {M['headcount']:,} staff are invented — the jobs, levels, places of work, and pay were made up to look like a real company, so no real person's pay is shown.\n"
-     f"2. **First, the simple comparison.** We compared men's middle pay with women's middle pay, with nothing else accounted for. 'Middle pay' means: line up all the men's pay from lowest to highest — the pay in the exact middle for men is {fmt(M['median_base_male'])}; line up all the women's pay the same way — the pay in the exact middle for women is {fmt(M['median_base_female'])}. We use the middle, not the average, because a few very high earners pull an average up. That starting gap (called the raw gap) is {M['raw_gap_pct']:.1f}%.\n"
-     f"3. **Then we accounted for fair reasons, one by one.** We used a statistical check (called regression) that holds these things equal: the kind of job, the level, the place of work, time in the job, and work performance. {M['explained_pct']:.1f} points of the starting gap were explained by those fair reasons — mostly people doing different jobs at different levels.\n"
-     f"4. **What was left is the gap that matters most.** After those fair reasons, a gap of {M['adjusted_gap_pct']:.1f}% is left that they do not explain.\n"
-     f"5. **Then we checked group by group.** For every group of people in the same kind of job at the same level, we measured the gap and flagged every group where it is 5% or more. That flagged {len(M['triage'])} groups — they are listed on the Fair Pay page, each marked 'Fix the pay', 'Write down the reason', or 'Explained'.\n"
-     f"6. **We checked the rest of pay the same way.** Who holds the senior jobs (level 6 and above — the promotion check), who gets overtime, who gets bonuses, and who gets stock awards, all compared like with like.\n\n"
-    )
+     f"**Step 1 — First, the simple comparison**\n"
+     f"- This compares everybody to everybody.\n"
+     f"- It takes nothing else into account.\n"
+     f"- Line up all men's base pay from lowest to highest.\n"
+     f"- The pay in the exact middle for men is {fmt(M['median_base_male'])}.\n"
+     f"- Line up all women's base pay the same way.\n"
+     f"- The pay in the exact middle for women is {fmt(M['median_base_female'])}.\n"
+     f"- The difference between those two middle amounts is {M['raw_gap_pct']:.1f}%.\n"
+     f"- We use the middle, not the average, because a few very high earners pull an average up.")
+    st.markdown(
+     f"**Step 2 — Then we accounted for fair reasons**\n"
+     f"- The system then compares like with like.\n"
+     f"- That means the same kind of job and the same level.\n"
+     f"- It also means the same place of work.\n"
+     f"- It also allows for similar time in the job and similar performance.\n"
+     f"- {M['explained_pct']:.1f} of the {M['raw_gap_pct']:.1f} points are explained by those mix differences.\n"
+     f"- For example, more men are in higher-paying kinds of jobs, levels, and places.")
+    st.markdown(
+     f"**Step 3 — What is left is the gap that matters most**\n"
+     f"- A gap of {M['adjusted_gap_pct']:.1f}% is left.\n"
+     f"- No fair reason we checked explains that {M['adjusted_gap_pct']:.1f}%.\n"
+     f"- People in the same job, at the same level, in the same place, with similar time and performance are still paid less.\n"
+     f"- This is the gap that matters.\n"
+     f"- The fix is priced on this gap.")
+    st.markdown(
+     f"**Step 4 — Then we checked group by group**\n"
+     f"- We measured the gap for every group in the same kind of job at the same level.\n"
+     f"- We flagged every group where the gap is 5% or more.\n"
+     f"- That flagged {len(M['triage'])} groups.")
+    st.markdown(
+     "**Step 5 — Each flagged group gets a clear label**\n"
+     "- The flagged groups are listed on the Fair Pay page.\n"
+     "- Each one is marked 'Fix the pay', 'Write down the reason', or 'Explained'.")
+    st.markdown(
+     "**Step 6 — We checked the rest of pay the same way**\n"
+     "- Who holds the senior jobs (level 6 and above) — the promotion check.\n"
+     "- Who gets overtime.\n"
+     "- Who gets bonuses.\n"
+     "- Who gets stock awards.\n"
+     "- Each one was compared like with like.")
+    st.markdown("**Reference each page:** every page of this app shows how its own numbers were calculated. Look for the 'How the numbers on this page were worked out' box on each page.")
     st.markdown("#### Board memo — a draft written from the numbers above. Read it and change anything you want before you use it.")
     st.info(f"Recommendation: approve {fmt(M['cost_to_fix'])} ({M['cost_pct_payroll']:.2f}% of all base pay) this cycle to (1) bring {M['below_min_n']} employees up to the low end of their pay range and "
             f"(2) fix the groups marked 'Fix the pay' on the Fair Pay page. For groups marked 'Write down the reason,' write down the fair business reason for the gap. Also look again at who gets overtime "
@@ -224,7 +259,7 @@ with tabs[3]:
     col1,col2=st.columns(2)
     with col1: b1,t1,e1=offer("Offer A",110000)
     with col2: b2,t2,e2=offer("Offer B",100000)
-    st.write(f"**Total pay package in year 1 — A: {fmt(t1)} vs B: {fmt(t2)}.** Stock awards are earned a piece at a time over 4 years (called vesting — here, 25% a year, and nothing in the first year, called a 1-year cliff): A pays {fmt(e1/4)} a year once earning starts, B pays {fmt(e2/4)} a year.")
+    st.write(f"**Total pay package in year 1 — A: {fmt(t1)} vs B: {fmt(t2)}.** Stock awards are earned a piece at a time over 4 years (called vesting — here, 25% a year, and nothing in the first year, called a 1-year cliff): A's {fmt(e1)} stock award is worth about {fmt(e1/4)} a year once it starts paying out (after the first-year wait); B's {fmt(e2)} stock award is worth about {fmt(e2/4)} a year once it starts paying out (after the first-year wait).")
     scen=pd.DataFrame({"What happens to the stock value":["Falls by half (bad case)","Stays as expected (middle case)","Doubles (good case)"],
                        "Offer A — stock award over 4 years":[e1*.5,e1,e1*2],"Offer B — stock award over 4 years":[e2*.5,e2,e2*2]})
     st.dataframe(scen, use_container_width=True); st.caption("These are simple 'what if the stock is worth less or more' examples for this demo — including the effect of the company selling new shares, which makes each existing share worth a smaller slice of the company (called dilution). They are not predictions. Taxes differ from person to person and place to place, so get personal tax advice; this tool shows totals before tax only.")
@@ -235,6 +270,42 @@ with tabs[3]:
     pct=float((peers.base_salary<amt).mean()*100) if len(peers) else 0
     verdict="INSIDE THE PAY RANGE" if mn<=amt<=mx else "BELOW THE PAY RANGE — a fairness and legal risk" if amt<mn else "ABOVE THE PAY RANGE — needs a senior sign-off and could create a fairness problem"
     st.warning(f"**{verdict}.** The pay range for {of} at Level {ol} in {oloc} is {fmt(mn)}–{fmt(mx)} (middle {fmt(mid)}). This offer is higher than {pct:.0f}% of the people who already do that job at that level — in other words, {pct:.0f} out of every 100 of them are paid less than this. Why this system flagged it: where the offer sits in the range, and how it compares with current staff, are what drive this check. An offer outside the range, or near the very top, can create a brand-new fairness problem, so a person must approve it.")
+    # Closing verdict: the check always ends with a clear answer, a safer
+    # number when the planned offer is not simply safe, and the next step.
+    # Thresholds follow the flag above: outside the range is the hard stop;
+    # inside the range, sitting above 75% of current staff or in the top
+    # quarter of the range (75% or more of the way from the low end to the
+    # top end) is the "near the very top" the flag text warns about.
+    range_position = (amt-mn)/(mx-mn) if mx>mn else 0
+    if not (mn<=amt<=mx):
+        closing_verdict = "Do not offer as it stands"
+    elif pct>75 or range_position>=0.75:
+        closing_verdict = "Offer with care — a person must approve this and write down why"
+    else:
+        closing_verdict = "Safe to offer"
+    verdict_lines = [f"**Verdict: {closing_verdict}.**"]
+    if closing_verdict != "Safe to offer":
+        # A safer number from the real data for this job and place: the
+        # middle pay of current staff in the same job, level AND place when
+        # there are enough of them (5 or more) and that middle sits inside
+        # the range; otherwise the middle of the pay range.
+        local_peers = peers[peers.location==oloc]
+        safer = None; safer_basis = ""
+        if len(local_peers)>=5:
+            local_mid = float(local_peers.base_salary.median())
+            if mn<=local_mid<=mx and ((amt>mx and local_mid<amt) or (amt<mn and local_mid>amt) or (mn<=amt<=mx and local_mid<amt)):
+                safer = local_mid; safer_basis = "what the middle current person in this job and place is paid"
+        if safer is None:
+            safer = float(mid); safer_basis = "the middle of the range"
+        verdict_lines.append(f"**A safer offer: about {fmt(safer)}** ({safer_basis}).")
+    verdict_lines.append("**Next step:** the hiring manager's leader approves it in writing before the offer goes out, with the reason saved to the decision record on Page 10.")
+    _verdict_text = "\n\n".join(verdict_lines)
+    if closing_verdict == "Safe to offer":
+        st.success(_verdict_text)
+    elif closing_verdict == "Do not offer as it stands":
+        st.error(_verdict_text)
+    else:
+        st.warning(_verdict_text)
 
 with tabs[4]:
     st.subheader(f"A simple, honest pay-guessing tool beats the usual rough guess — and it gives a range, not one made-up-exact number")
@@ -350,6 +421,13 @@ with tabs[8]:
 
 with tabs[9]:
     st.subheader("Help from this system that you can defend: what it uses, what it never uses, and a person in charge at every step")
+    with st.expander("How the numbers on this page were worked out"):
+        st.markdown(
+         "1. **No new numbers are worked out on this page.** The fact sheet below lists what the pay-guessing tool may use and what it must never use.\n"
+         "2. **The fairness results are the shared results.** They come from the same workings as the Fair Pay page — this page does not work them out a second time.\n"
+         "3. **The list at the bottom uses shared numbers.** Each suggestion in the decision record uses the cost to fix, the count of flagged groups, or the promotion shares already worked out in the shared engine.\n"
+         "4. **Nothing here is approved.** Every item starts as 'Waiting for a person to approve', because a person must decide before anything changes.\n"
+        )
     st.write("**Fact sheet about the pay-guessing tool (called a model card):** the facts it is allowed to use are the kind of job, the level, the place of work, time in the job, and work performance. **Never used to set pay:** gender, race or background, and age — those are used only to *check* whether outcomes are fair. Fairness checks run on this data: the like-for-like pay-gap check (a regression — a math check that compares people in the same job, level, and place), sorting groups with a gap of 5% or more into 'Fix the pay / Write down the reason / Explained,' comparing who gets promoted, and comparing overtime and stock awards. The results are the worked-out numbers on the Fair Pay page.")
     st.write("**A person is always in charge (called human-in-the-loop):** the system suggests, flags problems, and writes first drafts. A person approves every job offer, every pay fix, and every promotion. The system never changes anyone's pay, never sends a pay summary on its own, and every suggestion it makes is written down in the list below.")
     st.markdown("**How we check the checker — step by step:**")
