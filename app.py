@@ -5,7 +5,7 @@ AI recommends; a human always approves. AI never changes anyone's pay.
 """
 import numpy as np, pandas as pd, streamlit as st
 from data_engine import (build_architecture, generate_employees, compute_metrics,
-                         band_for, leveler_suggest, FAMILIES, LOCATIONS)
+                         band_for, leveler_suggest, clean_title, FAMILIES, LOCATIONS)
 
 st.set_page_config(page_title="Total Rewards Intelligence — Northbridge Group", layout="wide")
 
@@ -102,27 +102,52 @@ with tabs[1]:
          "4. **Add the level's bonus and stock.** The bonus aim (as a % of base pay) and the stock award range are set by level in one table — higher levels get a bigger share of their pay from bonus and stock.\n"
          "5. **Write the job down.** The description, the decisions the person owns, the skills needed, and the 'ready for the next level' checklist are written for each level, so what a promotion takes is the same for everyone.\n"
         )
-    fam=st.selectbox("Kind of job (job family)", list(FAMILIES)); lvl=st.slider("Level (1 = entry level, 8 = top executive level)",1,8,3)
-    row=arch[(arch.family==fam)&(arch.level==lvl)].iloc[0]
-    st.write(f"**{row.title_example} (Level {lvl})** — {row.jd_summary}")
+    fam=st.selectbox("Kind of job (job family)", list(FAMILIES))
+    _steps=["1","2","3","4","5A","5B","6","7","8"]
+    step=st.select_slider("Level (1 = entry level, 8 = top executive level; Level 5 has two steps: 5A Director, then 5B Senior Director)", options=_steps, value="3")
+    row=arch[(arch.family==fam)&(arch["step"]==step)].iloc[0]
+    st.write(f"**{row.title_example} (Level {step})** — {row.jd_summary}")
+    if step in ("5A","5B"):
+        st.write("**Director and Senior Director sit in the same pay range.** Senior Directors usually sit in the top half of the range.")
+    st.write(f"**Years of experience (a guide, not a rule):** {row.experience_guide}")
     cc=st.columns(4); stat_card(cc[0], "Low end of the pay range:",fmt(row.band_min)); stat_card(cc[1], "Middle of the pay range:",fmt(row.band_mid)); stat_card(cc[2], "Top end of the pay range:",fmt(row.band_max)); stat_card(cc[3], "Yearly bonus aim (% of base pay):",f"{row.bonus_target_pct}%")
     st.write(f"**Typical stock / ownership award for this level:** {fmt(row.equity_guideline_low)} – {fmt(row.equity_guideline_high)}  |  **The work:** {row.responsibilities}  |  **Decisions this person makes on their own:** {row.decisions_owned}")
     st.write(f"**Skills needed:** {row.skills}"); st.write(f"**Doing this job well looks like:** {row.success_looks_like}")
-    if lvl<8:
-        nxt=arch[(arch.family==fam)&(arch.level==lvl+1)].iloc[0]
+    if step!="8":
+        nxt_step=_steps[_steps.index(step)+1]
+        nxt=arch[(arch.family==fam)&(arch["step"]==nxt_step)].iloc[0]
         st.markdown("#### What changes at the next level")
-        st.write(f"**Level {lvl}:** {row.responsibilities} **Level {lvl+1}:** {nxt.responsibilities}")
-        st.write(f"**To be ready for Level {lvl+1}, a person must show:**"); [st.checkbox(x, key=f"r{i}") for i,x in enumerate(row.readiness_checklist.split("; "))]
+        st.write(f"**Level {step}:** {row.responsibilities} **Level {nxt_step}:** {nxt.responsibilities}")
+        st.write(f"**Years of experience (a guide, not a rule):** Level {step} is {row.experience_guide}; Level {nxt_step} is {nxt.experience_guide}.")
+        st.write(f"**Being ready for Level {nxt_step} \u2014 tick what the person can already show:**")
+        _ready = [st.checkbox(x, key=f"r{i}") for i, x in enumerate(row.readiness_checklist.split("; "))]
+        st.caption(f"{sum(_ready)} of {len(_ready)} ticked so far.")
         st.write(f"**Ways to build those skills and close the gap:** {row.development_actions}")
-    st.markdown("#### Job Leveler — paste in a job description or job title, and get a suggested level with the reasons why")
-    st.caption("Time saved: a fast first pass at leveling messy job titles and descriptions. How it works, in plain words: it looks for words that point to the size of the job (like 'manages a team' or 'sets strategy') and shows you which words drove the answer. A person always confirms the level.")
-    sample=st.text_area("Job description or title", "Senior specialist who owns a process independently, solves complex problems and coaches junior team members.")
+    st.markdown("#### Job Leveler — pick or type a job title, add the job description, and get a suggested level with the reasons why")
+    st.caption("Time saved: a fast first pass at leveling job titles and descriptions. How it works, in plain words: it looks for words that point to the size of the job (like 'manages a team' or 'sets strategy') and shows you which words drove the answer. A person always confirms the level.")
+    _step_order = {st_: i for i, st_ in enumerate(["1","2","3","4","5A","5B","6","7","8"])}
+    _fam_rows = arch[arch.family==fam].sort_values("step", key=lambda col: col.map(_step_order))
+    _title_options = [f"{r.title_example.split(' \u2014 ')[0]} \u2014 Level {r.step}" for r in _fam_rows.itertuples()]
+    picked_title = st.selectbox("Job titles in this department", _title_options, key="lvl_title_pick")
+    custom_title = st.text_input("Or add your own title", key="lvl_title_custom")
+    st.caption("If you type your own title, we use yours.")
+    used_title = custom_title.strip() if custom_title and custom_title.strip() else picked_title
+    uploaded = st.file_uploader("Upload a job description instead of typing", type=["txt","md"], key="lvl_upload")
+    st.caption("Works with plain text files (.txt or .md)")
+    pasted = st.text_area("or paste it here", "Senior specialist who owns a process independently, solves complex problems and coaches junior team members.", key="lvl_paste")
+    desc_text = pasted
+    if uploaded is not None:
+        desc_text = uploaded.getvalue().decode("utf-8", errors="ignore")
+        st.write(f"**Job description loaded from your file** (the first part of it): {desc_text[:400]}")
     if st.button("Suggest a level for this job"):
-        lv,reasons=leveler_suggest(sample); st.success(f"Suggested level: Level {lv} — because: {'; '.join(reasons)}.")
-    st.markdown("#### Cleaning up messy job titles — a demo")
-    st.caption("Real company files are full of the same job written many different ways. The computer tidies them into one clean list so pay can be compared fairly.")
-    messy=pd.DataFrame({"Job title as written in the file":["Sr. Data Scientist","JR. PRODUCT OWNER ","Director, FP&A","mgr ops","VP People"]})
-    messy["Best guess at the kind of job"]=messy["Job title as written in the file"].str.lower().apply(lambda t: "Engineering & Tech" if "data" in t else "Finance & Accounting" if "fp&a" in t else "Human Resources" if "people" in t else "Operations")
+        lv,reasons=leveler_suggest(f"{used_title}. {desc_text}"); st.success(f"Suggested level for \u201c{used_title}\u201d: Level {lv} — because: {'; '.join(reasons)}.")
+    st.markdown("#### Same job, written many different ways")
+    st.write("In a real company's files, one job gets typed in many ways. If the names do not match, the same job looks like different jobs and pay cannot be compared fairly. The computer matches them up:")
+    _samples = ["SR OPS SPECIALIST","Sr. Ops Spec.","OPERATIONS SPECIALST III","ops specialist (senior)","Snr Specialist - Operations"]
+    _cleaned = [clean_title(x) for x in _samples]
+    messy=pd.DataFrame({"How it was typed in the file":_samples,
+                        "Clean job title":[c[0] for c in _cleaned],
+                        "Level":[f"Level {c[2]}" for c in _cleaned]})
     st.dataframe(messy, use_container_width=True)
 
 with tabs[2]:

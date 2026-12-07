@@ -17,24 +17,26 @@ FAMILIES = {
  "Clinical / Healthcare":1.12,"Manufacturing":0.92,"Finance & Accounting":1.10,
  "Human Resources":0.98,"Engineering & Tech":1.25,"Marketing":1.02,"Admin / Support":0.82}
 LOCATIONS = {"New York":1.25,"San Francisco":1.30,"Austin":1.05,"Chicago":1.08,"Denver":1.02,"London":1.15,"Remote US":1.00}
+LEVEL_EXPERIENCE = {1:"about 0\u20132 years",2:"about 2\u20134 years",3:"about 4\u20136 years",4:"about 6\u20139 years",
+ 5:"about 9\u201312 years",6:"about 12\u201315 years",7:"about 15\u201318 years",8:"about 18 or more years"}
 LEVEL_MID_BASE = 42000.0
 LEVEL_GROWTH = 1.27
 TITLES = {1:"Associate",2:"Coordinator / Specialist",3:"Senior Specialist",4:"Lead / Supervisor",
-          5:"Manager",6:"Senior Manager",7:"Director",8:"VP / Executive"}
+          5:"Director",6:"Vice President",7:"Senior Vice President",8:"Executive Vice President"}
 SKILLS = ["Job know-how","Problem solving","Communication","Working well with everyone the work affects",
           "Leading people","Thinking ahead and planning","Understanding money and budgets","Coaching and growing others"]
-RESP = {1:"Own assigned tasks accurately and on time; escalate problems early.",
- 2:"Own a defined process end to end; solve known problems independently.",
- 3:"Own complex work; improve processes; coach junior colleagues.",
- 4:"Own a stream of work or a small team; decide what comes first; present to leaders.",
- 5:"Own a team and its results; hire, coach and manage performance.",
- 6:"Own multiple teams / a function area; set plans and budgets.",
- 7:"Own a function; set strategy; partner with senior executives.",
- 8:"Own a business area; set direction; answerable for results that affect the whole business's money in and money out."}
+RESP = {1:"Works on set tasks with close guidance; escalates problems early.",
+ 2:"Owns their own tasks and a defined process end to end; works mostly alone day to day; solves known problems independently.",
+ 3:"Owns complex work; improves processes; coaches junior colleagues; no direct reports as a rule.",
+ 4:"Leads projects and the work of a few people; may manage 1\u20133 people, or be a senior expert with no direct reports; first step into leading people \u2014 does not own a whole team.",
+ 5:"Manages a team and its results; hires, coaches and manages performance \u2014 this is where owning a team starts.",
+ 6:"Manages managers and a whole function area; sets plans and budgets.",
+ 7:"Leads a department; sets strategy; partners with senior executives.",
+ 8:"Executive level: leads across the whole company; sets direction; answerable for results that affect the whole business."}
 DECISIONS = {1:"Day-to-day task choices; escalates exceptions.",
  2:"Process steps within guidelines; escalates risks.",
  3:"Approach and tools for own work; recommends changes.",
- 4:"What the workstream does first, and how people and money are shared out.",
+ 4:"What the project or workstream does first; day-to-day guidance for the few people whose work they lead, and for anyone they manage.",
  5:"Team goals, hiring and performance decisions.",
  6:"Functional plans, budgets and vendor choices.",
  7:"Function strategy, structure and major investments.",
@@ -44,6 +46,22 @@ def band_for(family, level, location="Remote US"):
     mid = LEVEL_MID_BASE * (LEVEL_GROWTH ** (level-1)) * FAMILIES[family] * LOCATIONS[location]
     return round(mid*0.85), round(mid), round(mid*1.15)
 
+RESP_5A = "Manages a team and one function area; hires, coaches and manages performance \u2014 this is where owning a team starts."
+RESP_5B = "Manages a larger team, or more than one team or area; looks after a bigger budget; works across departments."
+DECISIONS_5B = "Goals, hiring and performance across more than one team or area; a bigger budget; choices that affect other departments."
+STEPS = ["1","2","3","4","5A","5B","6","7","8"]
+EXP_5B = "about 12\u201315 years"
+
+def _resp_for_step(step):
+    if step == "5A": return RESP_5A
+    if step == "5B": return RESP_5B
+    return RESP[int(step)]
+
+def _decisions_for_step(step):
+    if step == "5B": return DECISIONS_5B
+    if step == "5A": return DECISIONS[5]
+    return DECISIONS[int(step)]
+
 def build_architecture():
     rows=[]
     for fam in FAMILIES:
@@ -52,18 +70,31 @@ def build_architecture():
             bonus = {1:0,2:5,3:8,4:10,5:15,6:20,7:30,8:45}[lvl]
             eq_lo = 0 if lvl<4 else int(mid*{4:0.10,5:0.20,6:0.35,7:0.60,8:1.0}[lvl])
             eq_hi = 0 if lvl<4 else int(mid*{4:0.20,5:0.40,6:0.65,7:1.10,8:1.80}[lvl])
-            nxt = lvl+1 if lvl<8 else None
-            rows.append(dict(family=fam, level=lvl, level_label=f"L{lvl}",
-                title_example=f"{TITLES[lvl]} — {fam}", band_min=mn, band_mid=mid, band_max=mx,
-                bonus_target_pct=bonus, equity_guideline_low=eq_lo, equity_guideline_high=eq_hi,
-                jd_summary=f"{TITLES[lvl]} in {fam} at Northbridge Group. {RESP[lvl]}",
-                responsibilities=RESP[lvl], decisions_owned=DECISIONS[lvl],
-                skills="; ".join(f"{s}: {'Learning' if lvl<=2 else 'Proficient' if lvl<=4 else 'Expert' if lvl<=6 else 'Teaches others'}"
-                                 for s in SKILLS[: 3+lvl if lvl<5 else 8]),
-                success_looks_like=f"Does work at the full size of Level {lvl} in {fam}, to a high standard, every time; coaches others where the level calls for it; and shows clear signs of being ready for {'Level '+str(nxt) if nxt else 'a bigger executive role'}.",
-                next_level_change=(f"At Level {nxt}: {RESP[nxt]} Decisions: {DECISIONS[nxt]}" if nxt else "Top of this ladder — growth from here means a bigger part of the business, not a new level."),
-                readiness_checklist="Has done next-level-sized work, well, over 2 or more review rounds; Real examples and results that can be pointed to, at next-level size; Manager and other leaders agree the person is ready (a fairness check across managers, called calibration); A real business need and an open job at the next level",
-                development_actions="A stretch project at next-level size; A mentor and a senior supporter at the next level; Training aimed at the biggest skill gap; Chances to present work to senior leaders so the work is seen"))
+            variants = ["A","B"] if lvl==5 else [""]
+            for var in variants:
+                step = f"5{var}" if lvl==5 else str(lvl)
+                if lvl==5:
+                    title_core = "Director" if var=="A" else "Senior Director"
+                    resp = RESP_5A if var=="A" else RESP_5B
+                    decisions = DECISIONS[5] if var=="A" else DECISIONS_5B
+                    exp = LEVEL_EXPERIENCE[5] if var=="A" else EXP_5B
+                else:
+                    title_core = TITLES[lvl]
+                    resp = RESP[lvl]
+                    decisions = DECISIONS[lvl]
+                    exp = LEVEL_EXPERIENCE[lvl]
+                nxt_step = STEPS[STEPS.index(step)+1] if step != "8" else None
+                rows.append(dict(family=fam, level=lvl, level_label=f"L{lvl}", step=step, variant=var,
+                    title_example=f"{title_core} \u2014 {fam}", experience_guide=exp, band_min=mn, band_mid=mid, band_max=mx,
+                    bonus_target_pct=bonus, equity_guideline_low=eq_lo, equity_guideline_high=eq_hi,
+                    jd_summary=f"{title_core} in {fam} at Northbridge Group. {resp}",
+                    responsibilities=resp, decisions_owned=decisions,
+                    skills="; ".join(f"{s}: {'Learning' if lvl<=2 else 'Proficient' if lvl<=4 else 'Expert' if lvl<=6 else 'Teaches others'}"
+                                     for s in SKILLS[: 3+lvl if lvl<5 else 8]),
+                    success_looks_like=f"Does work at the full size of Level {step} in {fam}, to a high standard, every time; coaches others where the level calls for it; and shows clear signs of being ready for {'Level '+nxt_step if nxt_step else 'a bigger executive role'}.",
+                    next_level_change=(f"At Level {nxt_step}: {_resp_for_step(nxt_step)} Decisions: {_decisions_for_step(nxt_step)}" if nxt_step else "Top of this ladder \u2014 growth from here means a bigger part of the business, not a new level."),
+                    readiness_checklist="Has done next-level-sized work, well, over 2 or more review rounds; Real examples and results that can be pointed to, at next-level size; Manager and other leaders agree the person is ready (a fairness check across managers, called calibration); A real business need and an open job at the next level",
+                    development_actions="A stretch project at next-level size; A mentor and a senior supporter at the next level; Training aimed at the biggest skill gap; Chances to present work to senior leaders so the work is seen"))
     return pd.DataFrame(rows)
 
 def generate_employees(n=2500):
@@ -202,13 +233,64 @@ def compute_metrics(df):
 def leveler_suggest(text):
     t=text.lower(); score=1; reasons=[]
     signals=[("team of|manage a team|hiring|performance of others",5,"it talks about managing a team"),
-             ("strategy|director|function-wide|executive",7,"it talks about setting direction for a whole department or the top team"),
+             ("director",5,"it talks about a director-level job \u2014 leading a team and one function area"),
+             ("strategy|function-wide|executive",7,"it talks about setting direction for a whole department or the top team"),
              ("senior|complex|coach|mentor",3,"it talks about senior, hard work and coaching others"),
              ("own a process|independently",2,"it talks about owning a whole process and working on your own"),
-             ("vp|vice president|business-wide|p&l",8,"it talks about a vice-president-level job covering the whole business")]
+             ("vp|vice president",6,"it talks about a vice-president job"),
+             ("business-wide|p&l|whole company",8,"it talks about a top executive job covering the whole business")]
     import re
     best=1
     for pat,lvl,why in signals:
         if re.search(pat,t): best=max(best,lvl); reasons.append(why)
     if not reasons: reasons=["only entry-level task words — nothing that points to a bigger job"]
     return best, reasons
+
+# --- Title cleaning: turn a messy title as typed in a company file into a
+# clean title, its kind of job (family) and its level. Used by the Page 2 demo.
+_ABBR = {"sr":"senior","snr":"senior","spec":"specialist","specialst":"specialist","ops":"operations",
+         "mgr":"manager","asst":"assistant","rep":"representative","tech":"technician","admin":"administrative"}
+_ROMAN = {"i":1,"ii":2,"iii":3,"iv":4,"v":5}
+_FAMILY_WORDS = [("operations","Operations"),("data","Engineering & Tech"),("engineer","Engineering & Tech"),
+                 ("software","Engineering & Tech"),("finance","Finance & Accounting"),("fp&a","Finance & Accounting"),
+                 ("accounting","Finance & Accounting"),("people","Human Resources"),("human resources","Human Resources"),
+                 ("hr","Human Resources"),("sales","Sales & Business Development"),("marketing","Marketing"),
+                 ("customer","Customer Service"),("manufacturing","Manufacturing"),("clinical","Clinical / Healthcare"),
+                 ("nurse","Clinical / Healthcare"),("administrative","Admin / Support")]
+
+def clean_title(raw):
+    """Return (clean job title, kind of job, level number) for a messy title."""
+    import re as _re
+    t = " " + _re.sub(r"[^a-z0-9& ]", " ", str(raw).lower()).strip() + " "
+    t = " " + " ".join(_ABBR.get(w, w) for w in t.split()) + " "
+    family = "Operations"
+    for word, fam in _FAMILY_WORDS:
+        if f" {word} " in t or t.strip().startswith(word):
+            family = fam; break
+    words = t.split()
+    roman = [ _ROMAN[w] for w in words if w in _ROMAN and len(words) > 1 ]
+    if "executive vice president" in t or " evp " in t: level = 8
+    elif "senior vice president" in t or " svp " in t: level = 7
+    elif "vice president" in t or " vp " in t: level = 6
+    elif "director" in t: level = 5
+    elif "manager" in t: level = 4
+    elif "lead" in t or "supervisor" in t: level = 4
+    elif "senior" in t: level = 3
+    elif roman: level = roman[0]
+    elif "associate" in t or "assistant" in t: level = 1
+    else: level = 2
+    if "executive vice president" in t or " evp " in t: core = "Executive Vice President"
+    elif "senior vice president" in t or " svp " in t: core = "Senior Vice President"
+    elif "vice president" in t or " vp " in t: core = "Vice President"
+    elif "senior" in t and "director" in t: core = "Senior Director"
+    elif "director" in t: core = "Director"
+    elif "senior" in t and "manager" in t: core = "Senior Manager"
+    elif "manager" in t: core = "Manager"
+    elif "specialist" in t: core = "Specialist"
+    elif "coordinator" in t: core = "Coordinator"
+    else: core = "Specialist"
+    prefix = {1:"Associate ",3:"Senior ",4:"Lead "}.get(level,"")
+    if core in ("Manager","Senior Manager"): prefix = ""
+    if prefix.strip().lower() in core.lower(): prefix = ""
+    return f"{prefix}{core} \u2014 {family}", family, level
+
