@@ -1,4 +1,4 @@
-"""Total Rewards Intelligence — Northbridge Group (fictional demo).
+"""Pay Equity & Compensation Intelligence — Northbridge Group (fictional demo).
 Built for Melissa Weiss's demo portfolio. All data is synthetic.
 AI runs locally/deterministically (sklearn/numpy/pandas) — no paid APIs, no LLM keys.
 AI recommends; a human always approves. AI never changes anyone's pay.
@@ -7,7 +7,7 @@ import numpy as np, pandas as pd, streamlit as st
 from data_engine import (build_architecture, generate_employees, compute_metrics,
                          band_for, leveler_suggest, clean_title, FAMILIES, LOCATIONS, LOAD_FACTOR)
 
-st.set_page_config(page_title="Total Rewards Intelligence — Northbridge Group", layout="wide")
+st.set_page_config(page_title="Pay Equity & Compensation Intelligence — Northbridge Group", layout="wide")
 
 @st.cache_data
 def load():
@@ -31,7 +31,7 @@ def stat_card(col, label, value, sub=""):
         <div style="font-size:clamp(1.1rem, 4.5vw, 1.35rem); font-weight:600; line-height:1.25; white-space:normal;">{value_html}</div>
         {sub_html}</div>''', unsafe_allow_html=True)
 
-st.title("Total Rewards Intelligence")
+st.title("Pay Equity & Compensation Intelligence")
 st.markdown("**Start here:** Northbridge Group is a made-up company with "
  f"**{M['headcount']:,} employees** in many kinds of work — Operations, Clinical, Manufacturing, Sales, Customer Service and more, not just tech. "
  "This app does in minutes what used to take a pay team weeks: it sets job levels and pay ranges, checks pay for fairness, "
@@ -204,7 +204,7 @@ with tabs[2]:
 
 with tabs[3]:
     st.subheader("Compare the whole pay package, not just salary — and check an offer before it goes out")
-    st.caption("The whole pay package (called total rewards) means everything together: base salary, yearly bonus, stock / ownership awards, and benefits such as health cover and retirement saving.")
+    st.caption("The whole pay package means everything together: base salary, yearly bonus, stock / ownership awards, and benefits such as health cover and retirement saving.")
     with st.expander("How the numbers on this page were worked out"):
         st.markdown(
          "1. **Add up the whole package.** For each offer: base salary, plus the yearly bonus aim (% of base salary), plus one quarter of the 4-year stock award, plus the yearly value of benefits. That one total is what the two offers are compared on.\n"

@@ -1,4 +1,4 @@
-"""Total Rewards Intelligence - shared data & metrics engine.
+"""Pay Equity & Compensation Intelligence - shared data & metrics engine.
 All headline numbers are computed here ONCE and reused by every page,
 so Overview, Pay Equity, CFO and Board views always agree.
 All data is synthetic/fictional. No protected attribute is ever a model input.

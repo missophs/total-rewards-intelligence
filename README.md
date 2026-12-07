@@ -1,4 +1,4 @@
-# Total Rewards Intelligence — Northbridge Group (a made-up company)
+# Pay Equity & Compensation Intelligence — Northbridge Group (a made-up company)
 
 A demo built for **Melissa Weiss's portfolio**. It brings the whole pay system
 into one place, with this system (AI) doing the heavy lifting so people save
