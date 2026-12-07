@@ -27,6 +27,24 @@ pandas) — no paid services and no secret keys — so it works free on
 Streamlit Community Cloud. The computer suggests and writes first drafts;
 a person approves every pay decision.
 
+## How the headline numbers are worked out (the method, in plain English)
+1. The 2,500 Northbridge staff are made up for this demo — jobs, levels,
+   places, and pay invented to look like a real company.
+2. The starting pay gap (12.4%) is the middle man's pay compared with the
+   middle woman's pay, with nothing else accounted for.
+3. A statistical check (called regression) then holds the kind of job, the
+   level, the place of work, time in the job, and performance equal. 9.3
+   points of the gap are explained by those fair reasons; 3.0% is left.
+4. Groups in the same kind of job at the same level with a gap of 5% or more
+   are flagged (20 groups) and marked "Fix the pay", "Write down the
+   reason", or "Explained".
+5. The fix is priced person by person: raises for the "Fix the pay" groups,
+   never above the top of a pay range, plus bringing everyone below the low
+   end of their range up to it — $2,285,333 in total (0.97% of all pay).
+   Promotions, overtime, bonuses, and stock awards are checked the same way.
+6. Every page of the app also carries its own short "How the numbers on
+   this page were worked out" box, specific to that page's method.
+
 ## How to run it
 ```
 pip install -r requirements.txt
