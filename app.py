@@ -52,7 +52,7 @@ with st.expander("Words we use — in plain English (open this any time)"):
 
 tabs = st.tabs(["1. Overview","2. Jobs, Levels & Career Paths","3. Fair Pay & Open Pay Ranges",
  "4. Check a Job Offer","5. Compare Pay & Look Ahead","6. Yearly Pay Raises & the Budget",
- "7. Leader What-If Planner","8. Money View for Finance","9. Ask the Numbers / Manager Helper","10. How This System Works & the Rules"])
+ "7. Leader What-If Planner","8. Money View for Finance","9. Ask the Numbers","10. How This System Works & the Rules"])
 
 with tabs[0]:
     st.subheader("The headline: a small pay gap we can fix — and a bigger problem underneath it: who gets promoted")
@@ -393,7 +393,7 @@ with tabs[8]:
          "1. **Pick from fixed questions.** There is no free-typing box and no outside information — each question on the list has a ready-made answer shape.\n"
          "2. **Fill the answer only with numbers already worked out.** Every figure in an answer comes from the same shared workings used by the other nine pages, so an answer here can never disagree with the Fair Pay or Overview pages.\n"
          "3. **Show the numbers used.** Each answer ends by naming the numbers it used, so anyone can check it against the page it came from.\n"
-         "4. **The manager words and the employee summary work the same way.** The words a manager can use are a fixed script, and the one-page summary reads only that one employee's own row — their pay, their range, their bonus, overtime, and stock. Nothing is made up.\n"
+         "4. **The employee summary works the same way.** The one-page summary reads only that one employee's own row — their pay, their range, their bonus, overtime, and stock. Nothing is made up.\n"
         )
     q=st.selectbox("Question", ["Is our pay fair?","What does it cost to fix?","Where is the biggest risk?","Who falls below band?"])
     answers={"Is our pay fair?":f"Mostly yes, with problems in a few places. The pay gap left after accounting for fair reasons is {M['adjusted_gap_pct']:.1f}%, and {M['pct_in_band']:.1f}% of people are paid inside their pay range. Numbers used: the adjusted pay gap and the share of people inside their range.",
@@ -401,8 +401,6 @@ with tabs[8]:
      "Where is the biggest risk?":f"In who gets promoted into level 6 and above (women {M['promo_female']:.1f}% vs men {M['promo_male']:.1f}%), in who gets overtime, and in stock awards for senior staff ({M['equity_gap_pct']:.1f}% gap between women's middle stock award and men's middle stock award). Numbers used: promotion, overtime, and stock-award figures.",
      "Who falls below band?":f"{M['below_min_n']} employees are paid below the low end of their pay range today. Numbers used: the count of people outside their range."}
     st.info(answers[q])
-    st.markdown("#### Words a manager can use (written for you — a talk track)")
-    st.write("“I want to walk you through your pay, your pay range, and what the next level looks like. Your pay range is published, where you sit in it is based on your level, your experience, and how well you are doing, and here is the written path — and the plan to build the skills — for the next level. If anything looks wrong, we will look at it together.”")
     st.caption("Names are made up for this demo, like everything else about Northbridge.")
     def _emp_label(eid):
         r=df[df.employee_id==eid].iloc[0]

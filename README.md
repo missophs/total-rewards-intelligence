@@ -14,7 +14,7 @@ time:
 - what-if planning for the chief executive, and a true-cost money view for
   the finance chief
 - a question-and-answer helper that only uses this app's own numbers, plus
-  words a manager can use in a pay conversation
+  a one-page pay-and-benefits summary for any employee
 - a clear page on how this system works, what it never uses, and the
   rules a person must follow
 
