@@ -17,13 +17,18 @@ df, arch, M = load()
 fmt = lambda x: f"${x:,.0f}"
 
 def stat_card(col, label, value, sub=""):
-    """A headline number card: the label and the full number always wrap onto
-    new lines instead of being cut off with '...' the way st.metric does."""
+    """A headline number card: every number sits whole on one line — it is
+    never cut off with '...' the way st.metric does, and never broken in the
+    middle of a number. A range value (e.g. '$57,581 – $77,903') may wrap
+    only between the two amounts, never inside either amount."""
+    # Keep each amount unbreakable; allow a break only at the ' – ' between amounts.
+    value_html = " – ".join(
+        f'<span style="white-space:nowrap;">{part}</span>' for part in str(value).split(" – "))
     sub_html = f'<div style="font-size:0.9rem; line-height:1.3;">{sub}</div>' if sub else ""
     col.markdown(
-        f'''<div style="border:1px solid #d9d9d9; border-radius:8px; padding:10px 12px; margin-bottom:8px;">
+        f'''<div style="border:1px solid #d9d9d9; border-radius:8px; padding:10px; margin-bottom:8px;">
         <div style="font-size:0.95rem; line-height:1.3; overflow-wrap:break-word;">{label}</div>
-        <div style="font-size:1.5rem; font-weight:600; line-height:1.25; overflow-wrap:break-word;">{value}</div>
+        <div style="font-size:clamp(1.1rem, 4.5vw, 1.35rem); font-weight:600; line-height:1.25; white-space:normal;">{value_html}</div>
         {sub_html}</div>''', unsafe_allow_html=True)
 
 st.title("Total Rewards Intelligence")
@@ -50,12 +55,15 @@ tabs = st.tabs(["1. Overview for Leaders","2. Jobs, Levels & Career Paths","3. F
 
 with tabs[0]:
     st.subheader("The headline for leaders: a small pay gap we can fix — and a bigger problem underneath it: who gets promoted")
-    c=st.columns(5)
+    # Two rows (3 cards, then 2) so each card is wide enough for its full
+    # number to sit on one line without breaking in the middle.
+    c=st.columns(3)
     stat_card(c[0], "People who work here:", f"{M['headcount']:,}")
     stat_card(c[1], "Total cost of all pay and benefits:", fmt(M["total_labor_cost"]))
     stat_card(c[2], "Pay gap left after accounting for job differences:", f"{M['adjusted_gap_pct']:.1f}%")
-    stat_card(c[3], "Cost to fix the pay gap:", fmt(M["cost_to_fix"]), f"({M['cost_pct_payroll']:.2f}% of all pay)")
-    stat_card(c[4], "People paid inside their pay range:", f"{M['pct_in_band']:.1f}%")
+    c2=st.columns(2)
+    stat_card(c2[0], "Cost to fix the pay gap:", fmt(M["cost_to_fix"]), f"({M['cost_pct_payroll']:.2f}% of all pay)")
+    stat_card(c2[1], "People paid inside their pay range:", f"{M['pct_in_band']:.1f}%")
     st.write(f"**The five headline numbers, written out in full:** {M['headcount']:,} people work here. "
              f"The total cost of all pay and benefits is {fmt(M['total_labor_cost'])}. "
              f"The pay gap left after accounting for job differences is {M['adjusted_gap_pct']:.1f}%. "
