@@ -30,8 +30,10 @@ a person approves every pay decision.
 ## How the headline numbers are worked out (the method, in plain English)
 1. The 2,500 Northbridge staff are made up for this demo — jobs, levels,
    places, and pay invented to look like a real company.
-2. The starting pay gap (12.4%) is the middle man's pay compared with the
-   middle woman's pay, with nothing else accounted for.
+2. The starting pay gap (12.4%) is men's middle pay compared with women's
+   middle pay, with nothing else accounted for. "Middle pay" (called the
+   median) means: line up all the pay in a group from lowest to highest —
+   the pay in the exact middle of that list.
 3. A statistical check (called regression) then holds the kind of job, the
    level, the place of work, time in the job, and performance equal. 9.3
    points of the gap are explained by those fair reasons; 3.0% is left.
