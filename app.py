@@ -9,10 +9,74 @@ import streamlit.components.v1 as components
 from datetime import datetime
 from data_engine import (build_architecture, generate_employees, compute_metrics,
                          band_for, leveler_suggest, clean_title, FAMILIES, LOCATIONS, LOAD_FACTOR,
-                         gap_summary, generate_prior_employees, race_audit, build_fix_list,
-                         market_mid, keep_up_cost, LOCATION_LAWS, fix_components)
+                         gap_summary, generate_prior_employees, race_audit, race_audit_by_population,
+                         build_fix_list, market_mid, keep_up_cost, LOCATION_LAWS, fix_components)
 
 st.set_page_config(page_title="Pay Equity & Compensation Intelligence — Northbridge Group", layout="wide")
+
+# ---------------------------------------------------------------------------
+# Design pass — ONE global style block for the whole app (the design system):
+# the layered-blue palette is the single visual language; headings share one
+# size ladder and one spacing rhythm; the page selector reads as a row of
+# pills; and 'What the system noticed' is one recognisable callout wherever
+# it appears. Content never comes from this block — it only styles.
+# ---------------------------------------------------------------------------
+st.markdown("""
+<style>
+  :root{
+    --nb-navy:#14497e; --nb-blue:#2563eb; --nb-ink:#1f2a37; --nb-muted:#33475e;
+    --nb-line:#b9d2ec; --nb-wash:#eef4fb;
+  }
+  [data-testid="stAppViewContainer"] h1{
+    font-size:2.0rem; line-height:1.15; letter-spacing:-0.01em; color:#12395e;
+    margin-bottom:0.35rem;
+  }
+  [data-testid="stAppViewContainer"] h2{
+    font-size:1.45rem; line-height:1.25; color:var(--nb-navy);
+    margin-top:0.6rem; margin-bottom:0.45rem;
+  }
+  [data-testid="stAppViewContainer"] h3{
+    font-size:1.22rem; line-height:1.3; color:var(--nb-navy);
+    margin-top:1.1rem; margin-bottom:0.35rem;
+  }
+  [data-testid="stAppViewContainer"] h4{
+    font-size:1.08rem; line-height:1.3; color:var(--nb-navy);
+    margin-top:1.15rem; margin-bottom:0.3rem;
+  }
+  [data-testid="stAppViewContainer"] p, [data-testid="stAppViewContainer"] li{
+    line-height:1.5;
+  }
+  /* The page selector as a row of pills, one per page. */
+  [data-testid="stRadio"] [role="radiogroup"]{ gap:0.35rem; flex-wrap:wrap; }
+  [data-testid="stRadio"] [role="radiogroup"] label{
+    background:var(--nb-wash); border:1px solid var(--nb-line);
+    border-radius:999px; padding:0.18rem 0.65rem; margin:0;
+  }
+  [data-testid="stRadio"] [role="radiogroup"] label p{ font-size:0.92rem; }
+  /* 'What the system noticed' — the same callout on every page. */
+  .noticed-box{
+    background:var(--nb-wash); border:1px solid var(--nb-line);
+    border-left:6px solid var(--nb-blue); border-radius:8px;
+    padding:10px 14px 8px 14px; margin:12px 0;
+  }
+  .noticed-box .nb-title{
+    font-weight:700; color:var(--nb-navy); font-size:1.02rem; margin-bottom:4px;
+  }
+  .noticed-box ul{ margin:0 0 4px 0; padding-left:1.15rem; }
+  .noticed-box li{ margin-bottom:2px; }
+  /* The pay-bands explainer box (Start Here and the Jobs page). */
+  .bands-box{
+    background:#ffffff; border:1px solid var(--nb-line); border-radius:8px;
+    padding:4px 14px 8px 14px; margin:10px 0;
+  }
+  /* The flagged-groups colour key, shown above the chart it belongs to. */
+  .flag-key{ display:flex; flex-wrap:wrap; gap:0.5rem 1.2rem; margin:6px 0 2px 0; }
+  .flag-key .sw{
+    display:inline-block; width:14px; height:14px; border-radius:3px;
+    border:1px solid #33475e; vertical-align:-2px; margin-right:6px;
+  }
+</style>
+""", unsafe_allow_html=True)
 
 @st.cache_data
 def load():
@@ -20,24 +84,361 @@ def load():
     M = compute_metrics(df)
     prior = gap_summary(generate_prior_employees())
     race = race_audit(df)
+    racepop = race_audit_by_population(df)
     fixlist = build_fix_list(df, M)
-    return df, build_architecture(), M, prior, race, fixlist
-df, arch, M, PRIOR, RACE, FIXLIST = load()
+    return df, build_architecture(), M, prior, race, racepop, fixlist
+df, arch, M, PRIOR, RACE, RACEPOP, FIXLIST = load()
 fmt = lambda x: f"${x:,.0f}"
 
 # Stated demo assumptions, shown openly wherever they are used:
-SHARE_PRICE = 25.0        # made-up share price, used only to turn stock dollars into shares (Page 8)
-POOL_SHARES = 2_000_000   # shares set aside for employee stock awards (Page 8)
-LEAVE_SHARE = 0.20        # assumed share of compression-risk staff who would leave within a year (Page 1)
-REPLACE_SHARE = 0.50      # assumed cost of replacing someone who leaves: 50% of their yearly pay (Page 1)
+SHARE_PRICE = 25.0        # made-up share price, used only to turn stock dollars into shares (Money View page)
+POOL_SHARES = 2_000_000   # shares set aside for employee stock awards (Money View page)
+LEAVE_SHARE = 0.20        # assumed share of compression-risk staff who would leave within a year (Overview page)
+REPLACE_SHARE = 0.50      # assumed cost of replacing someone who leaves: 50% of their yearly pay (Overview page)
 DO_NOTHING_COST = M["compression_risk_n"] * LEAVE_SHARE * M["compression_mean_base"] * REPLACE_SHARE
 
-def back_to_top():
-    """A working 'Back to the top' link at the bottom of every page: it jumps
-    to the #top anchor placed above the page tabs at the very top of the app."""
-    st.markdown('<p style="text-align:right; margin-top:1.5rem;"><a href="#top" target="_self" '
-                'style="font-weight:600;">&#11014; Back to the top</a></p>', unsafe_allow_html=True)
+PAGE_LABELS = ["1. Overview", "2. How This System Works & the Rules", "3. Jobs, Levels & Career Paths",
+               "4. Fair Pay & Open Pay Ranges", "5. Check a Job Offer", "6. Compare Pay & Look Ahead",
+               "7. Yearly Pay Raises & the Budget", "8. Leader What-If Planner", "9. Money View for Finance",
+               "10. Ask the Numbers"]
 
+def _go_to(label):
+    """Next-button callback: move the page selector's state to the target
+    page and ask the next run to scroll back to the #top anchor."""
+    st.session_state["page_nav"] = label
+    st.session_state["_scroll_top"] = True
+
+def next_button(current_label):
+    """The foot of every page: one button that moves to the next page (and
+    back to the top). It replaces the old 'Back to the top' links — the flow
+    is page by page now, so the way forward is the next page, not the top of
+    this one. The last page's button goes back to the start."""
+    idx = PAGE_LABELS.index(current_label)
+    if idx < len(PAGE_LABELS) - 1:
+        target = PAGE_LABELS[idx + 1]
+        text = f"Next: {target.split('. ', 1)[1]} \u2192"
+    else:
+        target = PAGE_LABELS[0]
+        text = "Back to the start: Overview"
+    st.markdown("---")
+    st.button(text, key=f"next_btn_{idx}", on_click=_go_to, args=(target,), use_container_width=True)
+
+def noticed_box(bullets):
+    """'What the system noticed' — one recognisable callout, styled by the
+    global design block, shown on every page. Each bullet is a real
+    computation on that page's own numbers, with the rule behind it stated
+    in the bullet. A page with no genuine signal shows fewer bullets
+    rather than filler, and no box at all if there is nothing."""
+    bullets = [b for b in bullets if b]
+    if not bullets:
+        return
+    items = "".join(f"<li>{b}</li>" for b in bullets[:3])
+    st.markdown(f'<div class="noticed-box"><div class="nb-title">What the system noticed</div><ul>{items}</ul></div>',
+                unsafe_allow_html=True)
+
+def bands_box():
+    """How the pay bands were built — and where they came from. Shown in
+    Start Here and at the top of the Jobs page, so the first question a
+    leader asks about the bands is answered before it is asked."""
+    st.markdown(
+     '<div class="bands-box">\n'
+     "#### How the pay bands were built — and where they came from\n"
+     "- **One formula for every band:** each kind of job starts from a starting middle pay at Level 1, the middle pay grows by **\u00d71.27 for each level up**, and then it is adjusted for the place of work (for example New York is \u00d71.25, because pay there has to stretch further).\n"
+     "- **The range is the middle \u00b115%** — the low end is 85% of the middle and the top end is 115%, the same rule for every job.\n"
+     "- **Honest note:** these bands were built by that formula for this made-up demo company — they were not bought from a salary survey. A real company would set the starting middles from survey data and keep this same shape.\n"
+     "</div>", unsafe_allow_html=True)
+
+def near_flag_groups():
+    """Gender groups (same kind of job, same level, at least 8 women and 8
+    men — the same rule as the flag check) whose pay gap sits between 4%
+    and 5%: just under the 5% flag line, so they are the ones to watch.
+    Returns a list of (family, level, gap %) sorted biggest gap first."""
+    rows = []
+    for (fam, lv), g in df.groupby(["family", "level"]):
+        f = g[g.gender == "Female"]; ml = g[g.gender == "Male"]
+        if len(f) >= 8 and len(ml) >= 8:
+            gap = (1 - f.base_salary.median() / ml.base_salary.median()) * 100
+            if 4.0 <= gap < 5.0:
+                rows.append((fam, int(lv), round(float(gap), 1)))
+    return sorted(rows, key=lambda r: -r[2])
+
+def cost_parts():
+    """The five parts of the true total people cost, worked out from the
+    staff list exactly as the Money View page states them: base pay,
+    bonuses, overtime, one year's worth of stock awards, and the employer
+    costs added on top (the load) as the balancing part — so the five
+    parts always add up to the stated total, to the dollar."""
+    parts = [("Base pay", float(df.base_salary.sum())),
+             ("Bonuses", float(df.bonus.sum())),
+             ("Overtime", float(df.overtime.sum())),
+             ("Stock awards — one year's worth", float(round(df.equity_grant_value.sum() / 4)))]
+    parts.append(("Benefits, payroll taxes and other employer costs",
+                  float(round(M["total_labor_cost"]) - sum(v for _, v in parts))))
+    return parts
+
+# ---------------------------------------------------------------------------
+# Ask the Numbers — the chat box. NOT person-to-person chat: the visitor
+# types a question about the numbers and the system answers from this
+# app's own figures only. The matching is a local, deterministic
+# intent-matcher (keyword and phrase patterns) over answers computed from
+# the shared engine — no outside service, no AI keys, and no figure is
+# ever invented: a question the matcher cannot place gets an honest
+# fallback that lists what can be answered.
+# ---------------------------------------------------------------------------
+_PRESET_ANSWERS = {
+ "Is our pay fair?": f"Mostly yes, with problems in a few places. The pay gap left after accounting for fair reasons is {M['adjusted_gap_pct']:.1f}%, and {M['pct_in_band']:.1f}% of people are paid inside their pay range. Numbers used: the adjusted pay gap and the share of people inside their range.",
+ "What does it cost to fix?": f"{fmt(M['cost_to_fix'])} ({M['cost_pct_payroll']:.2f}% of all base pay): {fmt(M['cost_below_min'])} to bring people up to the low end of their range + {fmt(M['cost_adjust_groups'])} to fix the 'Fix the pay' groups. Numbers used: the worked-out cost of the fixes.",
+ "Where is the biggest risk?": f"In who gets promoted into level 6 and above (women {M['promo_female']:.1f}% vs men {M['promo_male']:.1f}%), in who gets overtime, and in stock awards for senior staff ({M['equity_gap_pct']:.1f}% gap between women's middle stock award and men's middle stock award). Numbers used: promotion, overtime, and stock-award figures.",
+ "Who falls below band?": f"{M['below_min_n']} employees are paid below the low end of their pay range today. Numbers used: the count of people outside their range.",
+}
+
+_CHAT_TOPICS = ("the cost of the fix and its share of payroll; the pay gap — starting, explained, and left over; "
+ "the race check, including women split by race; the flagged groups and the worst one; the fix money by kind of job; "
+ "the yearly raise budget and what it does to the gap; the stock pool, its yearly burn, and how long it lasts; "
+ "team budgets and which budget code is furthest over plan; how our pay compares with the market for a kind of job; "
+ "last cycle against this cycle; the cost of doing nothing; how the pay bands were built; who is below their pay range; "
+ "the promotion, overtime, stock-award, and pay-compression figures; the pay-openness law trigger; and how the system itself works and what it cannot do")
+
+def _chat_figures():
+    """Every figure the chat box may quote, worked out from the same shared
+    numbers as the rest of the app, in the same way as the page it comes
+    from — so a chat answer can never disagree with its page."""
+    c = {}
+    c["parts"] = cost_parts()
+    # Team budgets: the demo budgets, worked out exactly as the Money View page does.
+    fc = df.groupby("cost_center").fully_loaded.sum()
+    bd = fc * np.linspace(0.94, 1.06, len(fc))
+    var = (fc - bd) / bd * 100
+    c["worst_cc"] = var.idxmax(); c["worst_var"] = float(var.max())
+    c["best_cc"] = var.idxmin(); c["best_var"] = float(var.min())
+    # The yearly raise budget at its standard 3% setting, and its after picture,
+    # worked out exactly as the Yearly Pay Raises page does at that budget.
+    pool = M["total_base"] * 0.03
+    used1 = min(pool, M["cost_below_min"]); used2 = min(max(pool - used1, 0), M["cost_adjust_groups"])
+    left = max(pool - used1 - used2, 0)
+    below_s, adjust_s = fix_components(df, M)
+    s1 = (used1 / M["cost_below_min"]) if M["cost_below_min"] else 0.0
+    s2 = (used2 / M["cost_adjust_groups"]) if M["cost_adjust_groups"] else 0.0
+    planned = (below_s.reindex(df.employee_id).fillna(0).values * s1
+               + adjust_s.reindex(df.employee_id).fillna(0).values * s2)
+    c["merit"] = {"pool": pool, "used1": used1, "used2": used2, "left": left,
+                  "after_gap": gap_summary(df.assign(base_salary=df.base_salary.values + planned))["adjusted_gap_pct"]}
+    c["fix_by_family"] = FIXLIST.groupby("family").raise_needed.sum().sort_values(ascending=False)
+    c["stock_shares_year"] = M["stock_yearly_dollars"] / SHARE_PRICE
+    c["stock_years"] = POOL_SHARES / c["stock_shares_year"]
+    c["triage_sorted"] = M["triage"].sort_values("gap_pct", ascending=False) if len(M["triage"]) else M["triage"]
+    c["trigger_n"] = int(M["triage"].action.isin(["Adjust", "Justify"]).sum()) if len(M["triage"]) else 0
+    return c
+
+_FAMILY_WORDS = [("engineering", "Engineering & Tech"), ("tech", "Engineering & Tech"),
+                 ("clinical", "Clinical / Healthcare"), ("healthcare", "Clinical / Healthcare"),
+                 ("health care", "Clinical / Healthcare"), ("customer service", "Customer Service"),
+                 ("customer", "Customer Service"), ("sales", "Sales & Business Development"),
+                 ("business development", "Sales & Business Development"),
+                 ("manufacturing", "Manufacturing"), ("finance", "Finance & Accounting"),
+                 ("accounting", "Finance & Accounting"), ("human resources", "Human Resources"),
+                 ("people team", "Human Resources"), ("marketing", "Marketing"),
+                 ("admin", "Admin / Support"), ("operations", "Operations"), ("support", "Admin / Support")]
+
+def _chat_answer(question):
+    """Answer one typed question from the app's numbers only. Returns the
+    honest fallback — never an invented figure — when no intent matches."""
+    import re as _re
+    q = " " + question.lower().strip() + " "
+    C = _chat_figures()
+    tri = C["triage_sorted"]
+    action_word = {"Adjust": "Fix the pay", "Justify": "Write down the reason", "Explained": "Explained"}
+
+    def ans_fix_pct():
+        return (f"Fixing the pay problems costs **{fmt(M['cost_to_fix'])}**, which is **{M['cost_pct_payroll']:.2f}% of all base pay** "
+                f"(all base pay added together is {fmt(M['total_base'])}). Numbers used: the cost to fix and all base pay, from the Fair Pay page's workings.")
+    def ans_fix_cost():
+        return (f"Fixing everything costs **{fmt(M['cost_to_fix'])}**: {fmt(M['cost_below_min'])} to bring {M['below_min_n']} people up to the low end of their pay range, "
+                f"plus {fmt(M['cost_adjust_groups'])} to fix the 'Fix the pay' groups. Numbers used: the two parts of the cost to fix, from the Fair Pay page.")
+    def ans_total_cost():
+        return (f"The true total cost of all pay and benefits is **{fmt(M['total_labor_cost'])}** for {M['headcount']:,} people — pay with about another 32 cents per $1 added "
+                f"for benefits, payroll taxes, and other employer costs. Base pay on its own is {fmt(M['total_base'])}. "
+                f"Numbers used: the fully loaded total cost and all base pay, from the Money View for Finance page.")
+    def ans_split():
+        p = dict(C["parts"])
+        stock_part = p["Stock awards — one year's worth"]
+        load_part = p["Benefits, payroll taxes and other employer costs"]
+        return (f"The true total cost of {fmt(M['total_labor_cost'])} is made up of: base pay {fmt(p['Base pay'])}; bonuses {fmt(p['Bonuses'])}; "
+                f"overtime {fmt(p['Overtime'])}; stock awards — one year's worth {fmt(stock_part)}; and benefits, payroll taxes and other "
+                f"employer costs {fmt(load_part)}. Numbers used: the five parts of the total cost, from the Money View for Finance page.")
+    def ans_gap():
+        return (f"The starting gap is **{M['raw_gap_pct']:.1f}%** — men's middle pay is {fmt(M['median_base_male'])} against women's {fmt(M['median_base_female'])}. "
+                f"Fair reasons (kind of job, level, place of work, time in the job, performance) explain **{M['explained_pct']:.1f} points** of it, leaving "
+                f"**{M['adjusted_gap_pct']:.1f}%** that those reasons do not explain. Numbers used: the starting gap, the explained part, and the leftover gap, from the Overview and Fair Pay pages.")
+    def ans_race():
+        rows = RACE["by_group"][RACE["by_group"].shown]
+        bits = "; ".join(f"{r.group} {float(r.leftover_gap_pct):.1f}%" for r in rows.itertuples() if r.group != "White")
+        flag_bits = ""
+        if len(RACE["flagged"]):
+            w = RACE["flagged"].sort_values("gap_pct", ascending=False).iloc[0]
+            flag_bits = (f" Job by job, {len(RACE['flagged'])} race groups are flagged at 5% or more — the biggest is {w.family} at Level {int(w.level)}, "
+                         f"where {w.group} staff sit {float(w.gap_pct):.1f}% below White staff in the same job and level (small groups — a prompt to look, not proof).")
+        return (f"Once fair reasons are held equal, the leftover pay gap by race, each against White staff, is: {bits}. "
+                f"A minus figure means that group is paid slightly more than White staff once fair reasons are held equal." + flag_bits +
+                f" Numbers used: the race check on the Fair Pay page.")
+    def ans_women_race():
+        rows = RACE["women_by_race"][RACE["women_by_race"].shown]
+        bits = "; ".join(f"{r.group} {float(r.leftover_gap_pct):.1f}%" for r in rows.itertuples())
+        return (f"The leftover gap for women split by race, each compared with White men after the same fair reasons are held equal, is: {bits}. "
+                f"It is about the same for women of every background, which points the problem at gender and promotion rather than at one group of women. "
+                f"Numbers used: the women-by-race check on the Fair Pay page.")
+    def ans_flagged():
+        if not len(tri):
+            return "No group is flagged at a pay gap of 5% or more in this cycle's check. Numbers used: the flagged-group table on the Fair Pay page."
+        w = tri.iloc[0]
+        counts = {a: int((tri.action == a).sum()) for a in ("Adjust", "Justify", "Explained")}
+        return (f"**{len(tri)} groups are flagged** at a pay gap of 5% or more. The worst is **{w.family} at Level {int(w.level)} — {float(w.gap_pct):.1f}%**, "
+                f"labelled '{action_word[w.action]}'. In all: {counts['Adjust']} groups are 'Fix the pay', {counts['Justify']} are 'Write down the reason', and "
+                f"{counts['Explained']} are 'Explained'. Numbers used: the flagged-group table on the Fair Pay page.")
+    def ans_fix_family():
+        fams = C["fix_by_family"]
+        top = "; ".join(f"{fam} {fmt(val)}" for fam, val in list(fams.items())[:3])
+        return (f"The fix money by kind of job is led by: {top}. In all, {len(fams)} kinds of job share the {fmt(M['cost_to_fix'])} fix. "
+                f"The full split sits next to the fix-money picture on the Yearly Pay Raises & the Budget page. Numbers used: the person-by-person fix list, added up by kind of job.")
+    def ans_merit():
+        mm = C["merit"]
+        return (f"At the standard 3% raise budget, the pot is **{fmt(mm['pool'])}**. It pays {fmt(mm['used1'])} to bring people up to the low end of their range and "
+                f"{fmt(mm['used2'])} to the 'Fix the pay' groups, leaving {fmt(mm['left'])} for raises for strong work. Run again on the planned pay, the leftover gap moves "
+                f"from {M['adjusted_gap_pct']:.1f}% to about **{mm['after_gap']:.1f}%**. The Yearly Pay Raises & the Budget page lets you change the budget and watch this move. "
+                f"Numbers used: the raise-budget workings at a 3% budget.")
+    def ans_stock():
+        return (f"One year's worth of stock awards across all current grants is **{fmt(M['stock_yearly_dollars'])}** — about **{C['stock_shares_year']:,.0f} shares a year** "
+                f"at the stated demo share price of {fmt(SHARE_PRICE)} a share. With {POOL_SHARES:,} shares set aside, the pool lasts about **{C['stock_years']:.1f} years** "
+                f"at the current speed. Numbers used: the stock figures on the Money View for Finance page.")
+    def ans_variance():
+        return (f"The budget code furthest over its plan is **{C['worst_cc']}** — its expected true cost sits **{C['worst_var']:.1f}% above** its planned budget. "
+                f"The furthest under plan is {C['best_cc']}, at {C['best_var']:.1f}%. These are the demo budgets; loading a real budget file on the Money View for Finance page "
+                f"replaces them. Numbers used: the team budget table on the Money View for Finance page.")
+    def ans_market():
+        fam = next((f for w, f in _FAMILY_WORDS if w in q), None)
+        lvl = 4
+        m = _re.search(r"level\s*(\d)", q) or _re.search(r"\bl(\d)\b", q)
+        if m:
+            lvl = min(8, max(1, int(m.group(1))))
+        if fam is None:
+            fam, lvl = "Operations", 4
+            lead = "Tell me a kind of job and I will price it exactly — for example, 'How do we compare with the market for Engineering & Tech at Level 5?' Using Operations at Level 4 as the example: "
+        else:
+            lead = f"For {fam} at Level {lvl} (Remote US): "
+        our = band_for(fam, lvl, "Remote US")[1]; mkt = market_mid(fam, lvl, "Remote US")
+        diff = (our - mkt) / mkt * 100
+        side = "about the same as" if abs(diff) < 1 else (f"about {abs(diff):.1f}% below" if diff < 0 else f"about {abs(diff):.1f}% above")
+        return (lead + f"our middle pay is {fmt(our)} and the demo market middle is {fmt(mkt)} — we pay {side} the market for this job. "
+                f"The market figures in this demo are made up, because real market pay comes from paid salary surveys this free demo does not have. "
+                f"Numbers used: the market comparison on the Compare Pay & Look Ahead page.")
+    def ans_trend():
+        return (f"Last cycle, the starting gap was {PRIOR['raw_gap_pct']:.1f}% and the leftover gap was **{PRIOR['adjusted_gap_pct']:.1f}%**. This cycle, the starting gap is "
+                f"{M['raw_gap_pct']:.1f}% and the leftover gap is **{M['adjusted_gap_pct']:.1f}%** — the leftover gap has narrowed by "
+                f"{PRIOR['adjusted_gap_pct'] - M['adjusted_gap_pct']:.1f} points, but it has not closed. Numbers used: last cycle's check and this cycle's check, from the Overview page.")
+    def ans_do_nothing():
+        return (f"If nothing is done, about **{fmt(DO_NOTHING_COST)}** is at risk from people leaving over pay. The working: {M['compression_risk_n']} long-serving people are at "
+                f"risk of pay compression; it assumes about 1 in 5 of them ({LEAVE_SHARE:.0%}) leaves within a year, and that replacing each person costs about half a year's "
+                f"pay ({REPLACE_SHARE:.0%} of their average pay of {fmt(M['compression_mean_base'])}). Those two shares are stated assumptions, shown so you can judge them. "
+                f"Numbers used: the doing-nothing working on the Overview page.")
+    def ans_bands():
+        return ("The pay bands are built by one formula: each kind of job starts from a starting middle pay at Level 1, the middle grows by \u00d71.27 for each level up, "
+                "then it is adjusted for the place of work (for example New York is \u00d71.25). The range is the middle \u00b115% — the low end is 85% of the middle, the top end 115%. "
+                "The bands were built by that formula for this made-up demo company; they were not bought from a salary survey. "
+                "Numbers used: the band formula stated in Start Here and on the Jobs, Levels & Career Paths page.")
+    def ans_below():
+        return (f"**{M['below_min_n']} people** are paid below the low end of their pay range today, and {M['above_max_n']} are above the top end — "
+                f"{M['pct_in_band']:.1f}% of people are paid inside their range. Bringing the {M['below_min_n']} people up to the low end costs {fmt(M['cost_below_min'])}. "
+                f"Numbers used: the range counts on the Fair Pay page.")
+    def ans_promo():
+        return (f"Women hold level 6 and above jobs at **{M['promo_female']:.1f}%** against **{M['promo_male']:.1f}%** for men — those are the shares of each group who are in "
+                f"senior jobs. That is why the Overview calls who gets promoted the bigger problem underneath the pay gap. Numbers used: the promotion shares from the shared workings.")
+    def ans_overtime():
+        return (f"In levels 1\u20134, overtime adds **{M['overtime_pct_male']:.1f}%** of base pay for men against **{M['overtime_pct_female']:.1f}%** for women. "
+                f"Numbers used: the overtime figures on the Fair Pay page.")
+    def ans_equity():
+        return (f"For senior staff (level 6 and above), the middle stock award is {fmt(M['equity_median_male'])} for men against {fmt(M['equity_median_female'])} for women — "
+                f"a **{M['equity_gap_pct']:.1f}%** gap. Stock awards start at Level 6 and are not guaranteed: some people at that level get one and some do not. "
+                f"Numbers used: the stock-award figures on the Fair Pay page.")
+    def ans_compression():
+        return (f"**{M['compression_risk_n']} long-serving people** (5 or more years in the job) are paid below the middle pay position of new starters in the same kind of job "
+                f"at the same level. That is pay compression — it is unfair, and it pushes good people to leave. Numbers used: the compression count from the shared workings.")
+    def ans_law():
+        return (f"Under the European pay-openness rule, a group whose pay gap is 5% or more and cannot be explained by fair reasons triggers a joint, detailed pay review "
+                f"with employee representatives. **{C['trigger_n']} of Northbridge's flagged groups would trigger it** — the 'Fix the pay' and 'Write down the reason' groups. "
+                f"The list sits on the How This System Works & the Rules page, next to the readiness table for each place. This is general information, not legal advice. "
+                f"Numbers used: the flagged groups and the trigger rule.")
+    def ans_fixlist():
+        return (f"The fix list names **{len(FIXLIST):,} people** who get a raise, with each person's exact amount — it adds up to the {fmt(M['cost_to_fix'])} cost to fix. "
+                f"It can be downloaded from the Fair Pay page as a file a payroll system can read. Numbers used: the person-by-person fix list.")
+    def ans_headcount():
+        return (f"**{M['headcount']:,} people** work at Northbridge in this demo, across {len(FAMILIES)} kinds of job and {len(LOCATIONS)} places of work. "
+                f"Numbers used: the staff list the whole app is built on.")
+    def ans_ai():
+        return ("The system's AI runs on this app's own numbers, on the spot — nothing is sent to an outside service, and there are no outside AI keys. It levels jobs and "
+                "tidies messy job titles, guesses fair pay with a pattern-finding tool that is never given gender, race, or age, flags fairness problems, splits the raise "
+                "budget in a written-down order, and writes the first drafts of memos and statements. A person approves every pay decision; the system never changes anyone's "
+                "pay on its own. What it cannot do: it holds no real market salary data (the market figures here are made up for the demo), it cannot give legal advice, and "
+                "it cannot give personal tax advice. Numbers used: none — this answer describes the system itself, from the How This System Works & the Rules page.")
+
+    intents = [
+        ("women_race", ["women by race", "women of colour", "women of color", "black women", "women split by race", "women in each race", "women by background"], ans_women_race),
+        ("fix_pct", ["share of payroll", "% of payroll", "percent of payroll", "percentage of payroll", "share of all pay", "of all pay", "of payroll"], ans_fix_pct),
+        ("flagged", ["flag", "worst group", "worst gap", "worst flagged", "biggest gap", "largest gap", "groups that need", "need a look", "need action"], ans_flagged),
+        ("fix_family", ["by kind of job", "by family", "per family", "each family", "which family", "which kind of job gets", "fix money by"], ans_fix_family),
+        ("merit", ["merit", "raise budget", "budget for raises", "after picture", "after the raises", "gap after", "budget move"], ans_merit),
+        ("stock_pool", ["stock pool", "pool last", "pool lasts", "years of stock", "stock left", "shares a year", "burn", "vesting", "share pool"], ans_stock),
+        ("variance", ["variance", "over budget", "over plan", "cost centre", "cost center", "furthest over", "team budget", "budget code"], ans_variance),
+        ("market", ["market", "benchmark", "competitive", "outside pay"], ans_market),
+        ("trend", ["last cycle", "previous cycle", "getting better", "trend", "last time", "previous check", "compared to last", "last year"], ans_trend),
+        ("do_nothing", ["do nothing", "doing nothing", "nothing is done", "leaving over pay", "walk out"], ans_do_nothing),
+        ("bands", ["bands built", "bands come from", "how are the bands", "how did we get the pay bands", "how are pay ranges", "ranges built", "ranges come from", "band formula", "pay bands made", "set the pay bands"], ans_bands),
+        ("split", ["where does the money go", "where the money goes", "split of the cost", "cost split", "breakdown of the cost", "made up of", "parts of the cost"], ans_split),
+        ("total_cost", ["fully loaded", "total cost", "labor cost", "labour cost", "people cost", "cost of all pay"], ans_total_cost),
+        ("fix_cost", ["cost to fix", "cost of the fix", "cost of fixing", "fix cost", "how much to fix", "how much does it cost to fix", "what does the fix cost", "fixing cost"], ans_fix_cost),
+        ("below", ["below band", "below range", "below the low end", "falls below", "fall below", "below their range", "outside their range", "inside their range", "within range", "in range"], ans_below),
+        ("promotion", ["promot", "senior jobs", "senior roles", "who leads"], ans_promo),
+        ("overtime", ["overtime"], ans_overtime),
+        ("equity_gap", ["stock gap", "stock award gap", "equity gap", "stock awards for senior", "senior stock"], ans_equity),
+        ("compression", ["compression", "caught up", "new starters", "long-serving", "long serving"], ans_compression),
+        ("law", ["law", "legal", "european", "joint pay review", "transparency directive"], ans_law),
+        ("fixlist", ["fix list", "download", "payroll file", "person by person"], ans_fixlist),
+        ("headcount", ["how many people", "how many employees", "how many staff", "headcount"], ans_headcount),
+        ("ai", ["how does the ai", "how is ai", "what ai", "artificial intelligence", "how does the system work", "can the system", "cannot do", "can't do", "limits of", "machine learning"], ans_ai),
+        ("race", ["race", "racial", "ethnic", "background", "black staff", "hispanic", "latino", "asian", "multiracial"], ans_race),
+        ("gap", ["pay gap", "the gap", "gender gap", "gap left", "leftover", "explained"], ans_gap),
+    ]
+    best_name, best_score, best_fn = None, 0, None
+    for name, phrases, fn in intents:
+        score = sum(1 for p in phrases if p in q)
+        if score > best_score:
+            best_name, best_score, best_fn = name, score, fn
+    # A question that names race is answered by the race check, even when it
+    # also uses gap words — unless it is specifically about women by race or
+    # about the flagged race groups, which the race answer covers too.
+    if best_name not in ("women_race",) and any(w in q for w in (" race ", " racial ", " ethnic ")):
+        best_fn = ans_race; best_score = max(best_score, 1)
+    if best_fn is None or best_score == 0:
+        return ("I can't answer that from these numbers yet — here is what I can answer: " + _CHAT_TOPICS +
+                ". Try one of those, in your own words.")
+    return best_fn()
+
+def _ask_preset(qtext):
+    """A tapped quick question goes into the same conversation as a typed
+    one: the question and its grounded answer join the chat history."""
+    hist = st.session_state.setdefault("chat_history", [])
+    hist.append({"role": "user", "text": qtext})
+    hist.append({"role": "assistant", "text": _PRESET_ANSWERS[qtext]})
+
+def _chat_submit():
+    """Send the typed question: it and its grounded answer join this
+    session's chat history, and the box is cleared for the next question."""
+    qtext = st.session_state.get("chat_q", "").strip()
+    if not qtext:
+        return
+    hist = st.session_state.setdefault("chat_history", [])
+    hist.append({"role": "user", "text": qtext})
+    hist.append({"role": "assistant", "text": _chat_answer(qtext)})
+    st.session_state["chat_q"] = ""
 def chartjs_chart(frame_id, config, height=360, js_replacements=None):
     """Render one Chart.js chart in a self-contained component frame.
 
@@ -90,8 +491,315 @@ def chartjs_chart(frame_id, config, height=360, js_replacements=None):
     components.html(html.replace("__ID__", frame_id).replace("__HEIGHT__", str(height)).replace("__CONFIG__", config_json),
                     height=height + 10)
 
+D3_URL = "https://cdn.jsdelivr.net/npm/d3@7.9.0/dist/d3.min.js"
+
+def d3_component(frame_id, data, js_fn, height=360, aria_label="Chart"):
+    """Render one D3 chart in a self-contained component frame, following
+    the D3 Visualizations and Web Accessibility skills: the chart is an
+    added picture (the same figures are always in a table or in the words
+    beside it, so nothing is lost if it cannot load); the frame carries a
+    text description for screen readers (role="img" + aria-label); key
+    values are labelled directly on the chart rather than left to axes;
+    and meaning is never carried by colour alone — bars carry their words
+    as well as their colours. If D3 cannot load, a watchdog hides the
+    frame so the page never shows a broken blank chart. Animation is
+    switched off for readers who ask their device to reduce motion.
+    The data handed to the chart is also kept in session state (invisible)
+    so the build's tests can check exactly what each chart was fed."""
+    st.session_state.setdefault("_viz_data", {})[frame_id] = data
+    html = r"""
+<div id="__ID__-wrap" role="img" aria-label="__ARIA__" style="position:relative;width:100%;height:__HEIGHT__px;font-family:Arial,sans-serif;color:#1f2a37;"></div>
+<script>
+  window['__ID__Watchdog'] = setTimeout(function () {
+    if (!window['__ID__OK']) {
+      var wrap = document.getElementById('__ID__-wrap');
+      if (wrap) wrap.style.display = 'none';
+    }
+  }, 7000);
+</script>
+<script src="__D3URL__"></script>
+<script>
+(function () {
+  try {
+    if (!window.d3) throw new Error('D3 did not load');
+    var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    var root = document.getElementById('__ID__-wrap');
+    (__FN__)(__DATA__, root, reduced, window.d3);
+    window['__ID__OK'] = true;
+  } catch (e) {
+    var wrap = document.getElementById('__ID__-wrap');
+    if (wrap) wrap.style.display = 'none';
+  }
+})();
+</script>
+"""
+    html = (html.replace("__ID__", frame_id).replace("__HEIGHT__", str(height))
+                .replace("__ARIA__", aria_label).replace("__D3URL__", D3_URL)
+                .replace("__DATA__", json.dumps(data)).replace("__FN__", js_fn))
+    components.html(html, height=height + 10)
+
+# The gap in one picture (Overview): a true waterfall — starting gap, the
+# fair-reason step coming off it, and what is left over, with the fix cost
+# attached to the final step.
+WATERFALL_JS = r"""
+function(data, root, reduced, d3) {
+  var W = root.clientWidth || 960, H = 340;
+  var m = {t: 30, r: 20, b: 78, l: 46};
+  var steps = data.steps;
+  var svg = d3.select(root).append('svg')
+    .attr('width', W).attr('height', H)
+    .attr('role', 'img').attr('aria-label', data.aria);
+  var x = d3.scaleBand().domain(steps.map(function(s){ return s.label; }))
+    .range([m.l, W - m.r]).padding(0.34);
+  var ymax = d3.max(steps, function(s){ return s.end; }) * 1.15;
+  var y = d3.scaleLinear().domain([0, ymax]).range([H - m.b, m.t]);
+  svg.append('g').attr('transform', 'translate(0,' + (H - m.b) + ')')
+    .call(d3.axisBottom(x))
+    .selectAll('text').style('font-size', '13px').style('fill', '#33475e');
+  svg.append('g').attr('transform', 'translate(' + m.l + ',0)')
+    .call(d3.axisLeft(y).ticks(5).tickFormat(function(v){ return v + '%'; }))
+    .selectAll('text').style('font-size', '12px').style('fill', '#33475e');
+  for (var i = 0; i < steps.length - 1; i++) {
+    var cur = steps[i], nxt = steps[i + 1];
+    var fromLevel = (cur.kind === 'float') ? cur.start : cur.end;
+    svg.append('line')
+      .attr('x1', x(cur.label) + x.bandwidth()).attr('x2', x(nxt.label))
+      .attr('y1', y(fromLevel)).attr('y2', y(nxt.end))
+      .attr('stroke', '#66788d').attr('stroke-dasharray', '4 3');
+  }
+  var bars = svg.selectAll('rect.step').data(steps).enter().append('rect')
+    .attr('class', 'step')
+    .attr('x', function(s){ return x(s.label); })
+    .attr('width', x.bandwidth())
+    .attr('fill', function(s){ return s.color; })
+    .attr('stroke', '#33475e').attr('stroke-width', 0.5);
+  if (reduced) {
+    bars.attr('y', function(s){ return y(s.end); })
+        .attr('height', function(s){ return Math.max(y(s.start) - y(s.end), 1); });
+  } else {
+    bars.attr('y', function(s){ return y(s.start); }).attr('height', 1)
+      .transition().duration(650)
+      .attr('y', function(s){ return y(s.end); })
+      .attr('height', function(s){ return Math.max(y(s.start) - y(s.end), 1); });
+  }
+  svg.selectAll('text.val').data(steps).enter().append('text')
+    .attr('class', 'val')
+    .attr('x', function(s){ return x(s.label) + x.bandwidth() / 2; })
+    .attr('y', function(s){ return y(s.end) - 8; })
+    .attr('text-anchor', 'middle')
+    .style('font-size', '14px').style('font-weight', '700').style('fill', '#1f2a37')
+    .text(function(s){ return s.vlabel; });
+  var last = steps[steps.length - 1];
+  if (last.note) {
+    var nx = x(last.label) + x.bandwidth() / 2;
+    last.note.forEach(function(line, i) {
+      svg.append('text')
+        .attr('x', nx).attr('y', H - 28 + i * 17)
+        .attr('text-anchor', 'middle')
+        .style('font-size', '12.5px').style('font-weight', '700').style('fill', '#8a4d0f')
+        .text(line);
+    });
+  }
+}
+"""
+
+# Flagged groups (Fair Pay): horizontal bars, biggest first. Every bar
+# carries its gap AND its word in words ('Fix the pay' / 'Write down the
+# reason' / 'Explained' / 'Needs a look') printed beside it — the meaning
+# never rides on the colour alone.
+FLAG_BARS_JS = r"""
+function(data, root, reduced, d3) {
+  var rows = data.rows;
+  var W = root.clientWidth || 960;
+  var rowH = 32, top = 8;
+  var H = rows.length * rowH + top + 8;
+  var labelW = Math.min(330, Math.max(210, Math.round(W * 0.34)));
+  var svg = d3.select(root).append('svg')
+    .attr('width', W).attr('height', H)
+    .attr('role', 'img').attr('aria-label', data.aria);
+  var maxGap = d3.max(rows, function(r){ return r.gap; }) || 1;
+  var x = d3.scaleLinear().domain([0, maxGap * 1.05]).range([labelW, W - 205]);
+  rows.forEach(function(r, i) {
+    var gy = top + i * rowH;
+    svg.append('text')
+      .attr('x', labelW - 10).attr('y', gy + rowH / 2 + 4)
+      .attr('text-anchor', 'end')
+      .style('font-size', '12.5px').style('fill', '#1f2a37')
+      .text(r.label);
+    var bar = svg.append('rect')
+      .attr('x', labelW).attr('y', gy + 6)
+      .attr('height', rowH - 12)
+      .attr('fill', r.color).attr('stroke', '#33475e').attr('stroke-width', 0.5);
+    if (reduced) { bar.attr('width', Math.max(x(r.gap) - labelW, 1)); }
+    else {
+      bar.attr('width', 1).transition().duration(550)
+        .attr('width', Math.max(x(r.gap) - labelW, 1));
+    }
+    var lab = svg.append('text')
+      .attr('x', x(r.gap) + 8).attr('y', gy + rowH / 2 + 4)
+      .style('font-size', '12.5px').style('fill', '#1f2a37');
+    lab.append('tspan').style('font-weight', '700').text(r.gap.toFixed(1) + '%');
+    lab.append('tspan').text(' \u2014 ' + r.action);
+  });
+}
+"""
+
+# The combined race chart (Fair Pay): one chart, three views — All staff /
+# Women / Men — with the bars animating between views. A group with too
+# few people in a view is hatched and worded, never given a shaky number.
+RACE_COMBINED_JS = r"""
+function(data, root, reduced, d3) {
+  var views = data.views, order = data.order;
+  var W = root.clientWidth || 960, H = 300;
+  var labelW = 150, rightPad = 215;
+  var btnRow = d3.select(root).append('div').style('margin', '2px 0 8px 0');
+  var svg = d3.select(root).append('svg')
+    .attr('width', W).attr('height', H)
+    .attr('role', 'img').attr('aria-label', data.aria);
+  var defs = svg.append('defs');
+  var pat = defs.append('pattern').attr('id', 'toofew').attr('width', 7).attr('height', 7)
+    .attr('patternUnits', 'userSpaceOnUse').attr('patternTransform', 'rotate(45)');
+  pat.append('rect').attr('width', 7).attr('height', 7).attr('fill', '#e8edf2');
+  pat.append('line').attr('x1', 0).attr('y1', 0).attr('x2', 0).attr('y2', 7)
+    .attr('stroke', '#8394a5').attr('stroke-width', 2.5);
+  var groups = views[order[0]].map(function(r){ return r.group; });
+  var rowH = (H - 44) / groups.length;
+  var maxAbs = 0;
+  order.forEach(function(v){ views[v].forEach(function(r){ if (r.shown) maxAbs = Math.max(maxAbs, Math.abs(r.gap)); }); });
+  maxAbs = Math.max(maxAbs * 1.2, 1);
+  var x = d3.scaleLinear().domain([-maxAbs, maxAbs]).range([labelW, W - rightPad]);
+  var zeroX = x(0);
+  groups.forEach(function(g, i) {
+    svg.append('text').attr('x', labelW - 10).attr('y', 24 + i * rowH + rowH / 2 + 4)
+      .attr('text-anchor', 'end').style('font-size', '12.5px').style('fill', '#1f2a37').text(g);
+  });
+  svg.append('line').attr('x1', zeroX).attr('x2', zeroX).attr('y1', 14).attr('y2', H - 18)
+    .attr('stroke', '#33475e').attr('stroke-width', 1);
+  svg.append('text').attr('x', zeroX).attr('y', H - 3).attr('text-anchor', 'middle')
+    .style('font-size', '11.5px').style('fill', '#33475e')
+    .text('0% = the same as White staff in this view');
+  var barsG = svg.append('g');
+  function draw(view) {
+    var rows = views[view];
+    var bars = barsG.selectAll('rect.rbar').data(rows, function(r){ return r.group; });
+    bars.enter().append('rect').attr('class', 'rbar')
+      .attr('stroke', '#33475e').attr('stroke-width', 0.5)
+      .attr('y', function(r, i){ return 24 + i * rowH + 5; })
+      .attr('height', rowH - 10)
+      .attr('x', zeroX).attr('width', 0);
+    var allB = barsG.selectAll('rect.rbar');
+    allB.attr('fill', function(r){ return r.shown ? (r.gap >= 0 ? '#b1611a' : '#2563eb') : 'url(#toofew)'; });
+    var tB = reduced ? allB : allB.transition().duration(600);
+    tB.attr('x', function(r){ if (!r.shown) return zeroX; return r.gap >= 0 ? zeroX : x(r.gap); })
+      .attr('width', function(r){ if (!r.shown) return 26; return Math.max(Math.abs(x(r.gap) - zeroX), 1); });
+    var labs = barsG.selectAll('text.rlab').data(rows, function(r){ return r.group; });
+    labs.enter().append('text').attr('class', 'rlab').style('font-size', '12.5px');
+    var allL = barsG.selectAll('text.rlab');
+    var tL = reduced ? allL : allL.transition().duration(600);
+    tL.attr('x', function(r){
+        if (!r.shown) return zeroX + 34;
+        return r.gap >= 0 ? x(r.gap) + 8 : x(r.gap) - 8;
+      })
+      .attr('y', function(r, i){ return 24 + i * rowH + rowH / 2 + 4; })
+      .attr('text-anchor', function(r){ return (!r.shown || r.gap >= 0) ? 'start' : 'end'; })
+      .style('fill', function(r){ return r.shown ? '#1f2a37' : '#5b6b7c'; })
+      .style('font-style', function(r){ return r.shown ? 'normal' : 'italic'; })
+      .text(function(r){
+        if (!r.shown) return 'too few people to judge (' + r.n + ' people)';
+        if (r.group === 'White') return '0.0% \u2014 the comparison group';
+        return r.gap.toFixed(1) + '%';
+      });
+    btnRow.selectAll('button')
+      .style('background', function(d){ return d === view ? '#14497e' : '#eef4fb'; })
+      .style('color', function(d){ return d === view ? '#ffffff' : '#14497e'; });
+  }
+  btnRow.selectAll('button').data(order).enter().append('button')
+    .text(function(d){ return d; })
+    .style('margin-right', '8px').style('padding', '5px 14px')
+    .style('border', '1px solid #14497e').style('border-radius', '999px')
+    .style('background', '#eef4fb').style('color', '#14497e')
+    .style('font-size', '13px').style('cursor', 'pointer')
+    .on('click', function(event, d){ draw(d); });
+  draw(order[0]);
+}
+"""
+
+# Where the money goes (Money View): a doughnut whose labels sit OUTSIDE
+# the circle on leader lines, each with its name and its dollars. The ring
+# turns slowly; the labels are recomputed every frame and never rotate
+# themselves, so they stay upright and readable. The total sits in the
+# centre and never moves. No turning at all under reduced motion.
+DOUGHNUT_JS = r"""
+function(data, root, reduced, d3) {
+  var parts = data.parts;
+  var W = root.clientWidth || 960, H = 440;
+  var cx = W / 2, cy = H / 2;
+  var R = Math.min(W, H) * 0.27;
+  var svg = d3.select(root).append('svg')
+    .attr('width', W).attr('height', H)
+    .attr('role', 'img').attr('aria-label', data.aria);
+  var pieGen = d3.pie().value(function(d){ return d.value; }).sort(null).padAngle(0.02);
+  var arc = d3.arc().innerRadius(R * 0.62).outerRadius(R);
+  var g = svg.append('g').attr('transform', 'translate(' + cx + ',' + cy + ')');
+  var base = pieGen(parts);
+  var paths = g.selectAll('path.slice').data(base).enter().append('path')
+    .attr('class', 'slice')
+    .attr('fill', function(d){ return d.data.color; })
+    .attr('stroke', '#ffffff').attr('stroke-width', 2);
+  var lines = g.selectAll('polyline.lead').data(base).enter().append('polyline')
+    .attr('class', 'lead').attr('fill', 'none').attr('stroke', '#57789f').attr('stroke-width', 1.2);
+  var nameT = g.selectAll('text.nm').data(base).enter().append('text')
+    .attr('class', 'nm').style('font-size', '12.5px').style('font-weight', '700').style('fill', '#1f2a37');
+  var dlT = g.selectAll('text.dl').data(base).enter().append('text')
+    .attr('class', 'dl').style('font-size', '12.5px').style('fill', '#1f2a37');
+  var centre = svg.append('g').attr('transform', 'translate(' + cx + ',' + cy + ')');
+  centre.append('text').attr('text-anchor', 'middle').attr('y', -2)
+    .style('font-size', '21px').style('font-weight', '700').style('fill', '#14497e')
+    .text(data.total);
+  centre.append('text').attr('text-anchor', 'middle').attr('y', 18)
+    .style('font-size', '12px').style('fill', '#33475e').text('true total cost');
+  function fmtMoney(v){ return '$' + Math.round(v).toLocaleString('en-US'); }
+  function posOf(d) {
+    var mid = (d.startAngle + d.endAngle) / 2;
+    var sx = Math.sin(mid), cyv = -Math.cos(mid);
+    var p1 = [sx * (R + 3), cyv * (R + 3)];
+    var p2 = [sx * (R + 24), cyv * (R + 24)];
+    var side = sx >= 0 ? 1 : -1;
+    var p3 = [p2[0] + side * 16, p2[1]];
+    return { p1: p1, p2: p2, p3: p3, side: side };
+  }
+  function render(angle) {
+    var arcs = pieGen.startAngle(angle).endAngle(angle + 2 * Math.PI)(parts);
+    paths.data(arcs).attr('d', arc);
+    lines.data(arcs).attr('points', function(d){
+      var p = posOf(d);
+      return p.p1[0] + ',' + p.p1[1] + ' ' + p.p2[0] + ',' + p.p2[1] + ' ' + p.p3[0] + ',' + p.p3[1];
+    });
+    nameT.data(arcs)
+      .attr('x', function(d){ var p = posOf(d); return p.p3[0] + p.side * 5; })
+      .attr('y', function(d){ return posOf(d).p3[1] - 1; })
+      .attr('text-anchor', function(d){ return posOf(d).side > 0 ? 'start' : 'end'; })
+      .text(function(d){ return d.data.label; });
+    dlT.data(arcs)
+      .attr('x', function(d){ var p = posOf(d); return p.p3[0] + p.side * 5; })
+      .attr('y', function(d){ return posOf(d).p3[1] + 14; })
+      .attr('text-anchor', function(d){ return posOf(d).side > 0 ? 'start' : 'end'; })
+      .text(function(d){ return fmtMoney(d.data.value); });
+  }
+  render(0.5);
+  if (!reduced) {
+    var t0 = Date.now();
+    var timer = d3.timer(function() {
+      var elapsed = (Date.now() - t0) / 1000;
+      render(0.5 + elapsed * 0.05);
+      if (!document.body.contains(root)) { timer.stop(); }
+    });
+  }
+}
+"""
+
 def career_ladder_3d(fam):
-    """Page 2's 3D career ladder: one rising step per level for the selected
+    """The Jobs page's 3D career ladder: one rising step per level for the selected
     job family, each step's height proportional to that step's band middle pay
     read from the same architecture table the page displays (arch.band_mid,
     Remote US reference bands). Level 5's two steps, 5A and 5B, stand side by
@@ -294,6 +1002,7 @@ st.markdown("**Start here:** Northbridge Group is a made-up company with "
  "checks job offers before they go out, looks ahead to how market pay is moving, and turns it all into a plan that company leaders and the finance chief can act on. "
  "**How this system helps (the AI):** it tidies up and levels jobs, flags problems, makes a best guess at fair pay, splits a limited budget in the smartest order, and writes the first draft of the words — "
  "always from numbers it actually worked out. A person approves every pay decision; the system never changes anyone's pay on its own.")
+bands_box()
 with st.expander("Words we use — in plain English (open this any time)"):
     st.markdown(
  "- **Pay band / pay range:** the lowest to the highest pay for a job at a given level. Every job has one, and everyone can see it.\n"
@@ -306,11 +1015,8 @@ with st.expander("Words we use — in plain English (open this any time)"):
  "- **Market drift:** how fast pay in the outside job market is rising. If market pay rises and ours does not, our pay falls behind.\n"
  "- **Regression:** a standard math check that compares like with like — people in the same job, at the same level, in the same place — so a pay gap is not just a mix of different jobs.")
 
-tabs = st.tabs(["1. Overview","2. Jobs, Levels & Career Paths","3. Fair Pay & Open Pay Ranges",
- "4. Check a Job Offer","5. Compare Pay & Look Ahead","6. Yearly Pay Raises & the Budget",
- "7. Leader What-If Planner","8. Money View for Finance","9. Ask the Numbers","10. How This System Works & the Rules"])
 
-with tabs[0]:
+def page_overview():
     st.subheader("The headline: a small pay gap we can fix — and a bigger problem underneath it: who gets promoted")
     # Two rows (3 cards, then 2) so each card is wide enough for its full
     # number to sit on one line without breaking in the middle.
@@ -326,45 +1032,33 @@ with tabs[0]:
              f"The pay gap left after accounting for job differences is {M['adjusted_gap_pct']:.1f}%. "
              f"The cost to fix the pay gap is {fmt(M['cost_to_fix'])} ({M['cost_pct_payroll']:.2f}% of all pay). "
              f"{M['pct_in_band']:.1f}% of people are paid inside their pay range.")
+    _near = near_flag_groups()
+    _below_by_band = df[df.below_min].groupby(["family", "level"]).size()
+    _bb_fam, _bb_lv = _below_by_band.idxmax(); _bb_n = int(_below_by_band.max())
+    noticed_box([
+        (f"**{len(_near)} groups sit just under the 5% flag line** \u2014 the closest is {_near[0][0]} at Level {_near[0][1]}, at {_near[0][2]:.1f}%. The rule is that groups are flagged at 5% or more, so these are the ones to watch next cycle." if _near else ""),
+        f"**The band with the most people paid below its low end** is {_bb_fam} at Level {_bb_lv} \u2014 {_bb_n} people.",
+        f"**{M['compression_risk_n']} long-serving people are at risk of pay compression** \u2014 paid below the middle pay position of new starters in the same kind of job at the same level.",
+    ])
     st.markdown("#### The gap in one picture")
-    _gap_start = float(f"{M['raw_gap_pct']:.1f}")
-    _gap_explained = float(f"{M['explained_pct']:.1f}")
-    _gap_left = float(f"{M['adjusted_gap_pct']:.1f}")
-    _gap_chart_config = {
-        "type": "bar",
-        "data": {
-            "labels": ["Starting gap", "After fair reasons"],
-            "datasets": [
-                {"label": "Starting gap", "data": [_gap_start, None],
-                 "backgroundColor": "#2563eb", "borderColor": "#14497e", "borderWidth": 1},
-                {"label": "Explained by fair reasons", "data": [None, _gap_explained],
-                 "backgroundColor": "#7fb0e6", "borderColor": "#2563eb", "borderWidth": 1},
-                {"label": "Left over", "data": [None, _gap_left],
-                 "backgroundColor": "#e67e22", "borderColor": "#b95f0e", "borderWidth": 1},
-            ],
-        },
-        "options": {
-            "plugins": {
-                "legend": {"position": "bottom"},
-                "tooltip": {"callbacks": {"label": "__GAP_TOOLTIP__"}},
-            },
-            "scales": {
-                "x": {"stacked": True, "ticks": {"maxTicksLimit": 2}},
-                "y": {"stacked": True, "beginAtZero": True, "max": 14,
-                      "ticks": {"maxTicksLimit": 5, "callback": "__PERCENT_TICK__"}},
-            },
-        },
-    }
-    chartjs_chart("gapChart", _gap_chart_config, height=320, js_replacements={
-        "__GAP_TOOLTIP__": """function(context) {
-          var value = context.parsed.y.toFixed(1) + '%';
-          if (context.dataset.label === 'Starting gap') return 'The starting gap is ' + value + ' before fair reasons are taken into account.';
-          if (context.dataset.label === 'Explained by fair reasons') return 'Fair reasons explain ' + value + ' of the starting gap.';
-          return 'A gap of ' + value + ' is left over after fair reasons, so this is the part that needs action.';
-        }""",
-        "__PERCENT_TICK__": "function(value) { return value + '%'; }",
-    })
-    st.caption("The orange part is the gap left after fair reasons — the part that needs action. The same figures are in the words below.")
+    # Bar geometry uses the engine's unrounded figures so the steps sum
+    # exactly; the labels show the same figures rounded to one decimal.
+    _gap_start = float(M['raw_gap_pct'])
+    _gap_explained = float(M['explained_pct'])
+    _gap_left = float(M['adjusted_gap_pct'])
+    _wf_steps = [
+        {"label": "Starting gap", "kind": "total", "start": 0.0, "end": _gap_start,
+         "color": "#2563eb", "vlabel": f"{_gap_start:.1f}%"},
+        {"label": "Explained by fair reasons", "kind": "float", "start": _gap_left, "end": _gap_start,
+         "color": "#6b95c3", "vlabel": f"\u2212{_gap_explained:.1f} points"},
+        {"label": "Left over", "kind": "total", "start": 0.0, "end": _gap_left,
+         "color": "#b1611a", "vlabel": f"{_gap_left:.1f}%",
+         "note": ["Fixing this part costs", fmt(M["cost_to_fix"])]},
+    ]
+    _wf_aria = (f"Waterfall chart. The starting pay gap is {_gap_start:.1f}%. Fair reasons explain {_gap_explained:.1f} points of it. "
+                f"A gap of {_gap_left:.1f}% is left over, and fixing that part costs {fmt(M['cost_to_fix'])}.")
+    d3_component("gapWaterfall", {"steps": _wf_steps, "aria": _wf_aria}, WATERFALL_JS, height=350, aria_label=_wf_aria)
+    st.caption(f"In words: the starting gap is {_gap_start:.1f}%. Fair reasons \u2014 the kind of job, the level, the place of work, time in the job, and performance \u2014 explain {_gap_explained:.1f} points of it. The {_gap_left:.1f}% left over is the part that needs action, and fixing it costs {fmt(M['cost_to_fix'])}. The same figures are in the words below.")
     st.caption("“Total cost” means the fully-loaded cost — pay plus benefits plus the taxes and other costs the company pays on top of pay.")
     st.write(f"**What we found:** If you just compare men's middle pay with women's middle pay (the starting gap, with nothing accounted for), the gap is {M['raw_gap_pct']:.1f}%. "
              f"'Middle pay' means: line up all the men's pay from lowest to highest — the pay in the exact middle for men is {fmt(M['median_base_male'])}. Line up all the women's pay the same way — the pay in the exact middle for women is {fmt(M['median_base_female'])}. We use the middle, not the average, because a few very high earners pull an average up. "
@@ -428,10 +1122,11 @@ with tabs[0]:
     st.info(_memo_text)
     st.download_button("Download the board memo as a file", _memo_text, file_name="northbridge-board-memo.md", mime="text/markdown")
     st.caption("The system writes the first draft of the memo from the live numbers in seconds — a person reads it, changes anything, and sends it.")
-    back_to_top()
+    next_button("1. Overview")
 
-with tabs[1]:
+def page_jobs():
     st.subheader("Every job has a level, a pay range, and a written path to the next level")
+    bands_box()
     with st.expander("How the numbers on this page were worked out"):
         st.markdown(
          "1. **Start with the middle pay for a level.** Level 1 starts from a set amount, and the middle pay grows by the same step (times 1.27) for each level up to Level 8.\n"
@@ -440,6 +1135,16 @@ with tabs[1]:
          "4. **Add the level's bonus and stock, where the level is eligible.** Bonuses start at Level 5 — levels 1–4 are not eligible for a bonus. Stock awards start at Level 6, and they are not guaranteed: some people at Level 6 and above get one and some do not. The bonus aim (as a % of base pay) and the stock award range are set by level in one table — higher levels get a bigger share of their pay from bonus and stock.\n"
          "5. **Write the job down.** The description, the decisions the person owns, the skills needed, and what a person must show to be ready for the next level is written for each level, so what a promotion takes is the same standard for everyone.\n"
         )
+    _lvl_counts = df.level.value_counts()
+    _below_fam = df[df.below_min].groupby("family").size()
+    _above_fam = df[df.above_max].groupby("family").size()
+    _l8 = arch[arch.step == "8"]
+    _top_row = _l8.loc[_l8.band_mid.idxmax()]; _bot_row = _l8.loc[_l8.band_mid.idxmin()]
+    noticed_box([
+        f"**Level {int(_lvl_counts.idxmax())} holds the most people** \u2014 {int(_lvl_counts.max())} of the {M['headcount']:,} staff, so that step's pay band carries more of the company than any other.",
+        f"**The most people paid below their range's low end are in {_below_fam.idxmax()}** \u2014 {int(_below_fam.max())} people; the most paid above the top end are in {_above_fam.idxmax()} \u2014 {int(_above_fam.max())} people.",
+        f"**The highest top step is in {_top_row.family}** \u2014 Level 8 middle pay {fmt(_top_row.band_mid)}, against {fmt(_bot_row.band_mid)} in {_bot_row.family}. Every ladder has the same shape (\u00d71.27 a level); the starting middle is what differs.",
+    ])
     fam=st.selectbox("Kind of job (job family)", list(FAMILIES))
     _steps=["1","2","3","4","5A","5B","6","7","8"]
     step=st.select_slider("Level (1 = entry level, 8 = top executive level; Level 5 has two steps: 5A Director, then 5B Senior Director)", options=_steps, value="3")
@@ -521,9 +1226,9 @@ with tabs[1]:
                         "Clean job title":[c[0] for c in _cleaned],
                         "Level":[f"Level {c[2]}" for c in _cleaned]})
     st.dataframe(messy, use_container_width=True)
-    back_to_top()
+    next_button("3. Jobs, Levels & Career Paths")
 
-with tabs[2]:
+def page_fairpay():
     st.subheader(f"The pay gap left after accounting for job differences is {M['adjusted_gap_pct']:.1f}% — the problems are in specific kinds of jobs at specific levels, not everywhere")
     with st.expander("How the numbers on this page were worked out"):
         st.markdown(
@@ -533,7 +1238,15 @@ with tabs[2]:
          "4. **Price the fix person by person.** People below the low end of their range are costed up to that low end. Women in 'Fix the pay' groups are costed a raise equal to their group's gap, never above the top of their range. The two costs are added together.\n"
          "5. **Check the rest of pay the same way.** Overtime (levels 1–4), bonuses (level 5 and above — the only levels that can get a bonus), and stock awards (level 6 and above) are each compared between men and women using the middle amount for each group.\n"
          "6. **Run the same check with race as the lens.** The race check below uses the identical steps and the identical fair reasons, with White staff (the largest group) as the comparison. A company-wide leftover gap is only shown for a group with at least 30 people in it, and a job-and-level group is only flagged where the group and the White staff in that same job and level each have at least 8 people — smaller than that, one person's pay can swing the number, so we do not show a shaky figure.\n"
+         "7. **One method for the combined race picture.** The All staff, Women, and Men views of the combined chart each run the identical check inside that group of staff, against White staff in the same view, so the three views can be compared without the method changing underneath them.\n"
         )
+    _near_r = near_flag_groups()
+    _worst_race = RACE["flagged"].sort_values("gap_pct", ascending=False).iloc[0] if len(RACE["flagged"]) else None
+    noticed_box([
+        (f"**Closest to the line:** {_near_r[0][0]} at Level {_near_r[0][1]} sits at {_near_r[0][2]:.1f}% \u2014 just under the 5% flag line (the rule: groups are flagged at 5% or more, so this is the group to watch)." if _near_r else ""),
+        (f"**The biggest race flag:** {_worst_race.family} at Level {int(_worst_race.level)} \u2014 {_worst_race.group} staff sit {float(_worst_race.gap_pct):.1f}% below White staff in the same job and level. These groups are small, so this is a prompt to look at the people in it, not proof on its own." if _worst_race is not None else ""),
+        f"**Where the fix money goes first:** {fmt(M['cost_below_min'])} of the {fmt(M['cost_to_fix'])} fix brings people up to the low end of their range; the other {fmt(M['cost_adjust_groups'])} fixes the 'Fix the pay' groups.",
+    ])
     st.write(f"Raw gap (nothing accounted for) {M['raw_gap_pct']:.1f}% → the part explained by kind of job, level, place, time in the job, and performance: {M['explained_pct']:.1f} points → **the gap left over, which those fair reasons do not explain: {M['adjusted_gap_pct']:.1f}%** (for women; for non-binary staff: {M['adjusted_gap_nb_pct']:.1f}% — that group is small, so this number is less certain). How we worked it out: a standard math check (called regression) that compares people in the same kind of job, at the same level, in the same place. Gender is used only to check for fairness here — never to set anyone's pay.")
     st.write(f"**Are people paid inside their published pay range?** {M['below_min_n']} people are below the low end, {M['above_max_n']} are above the top end, and {M['pct_in_band']:.1f}% are inside their range.")
     st.write(f"**Pay is more than base salary:** in levels 1–4, overtime adds {M['overtime_pct_male']:.1f}% of base pay for men vs {M['overtime_pct_female']:.1f}% for women. For senior staff (level 6 and above), the middle stock / ownership award is {fmt(M['equity_median_male'])} for men vs {fmt(M['equity_median_female'])} for women — a {M['equity_gap_pct']:.1f}% gap in stock awards.")
@@ -542,47 +1255,27 @@ with tabs[2]:
     tri_show=M["triage"].rename(columns={"family":"Kind of job","level":"Level","n_female":"Women in the group","n_male":"Men in the group","gap_pct":"Pay gap (%)","tenure_diff":"Difference in years in the job (men minus women)","action":"What to do"})
     st.dataframe(tri_show, use_container_width=True)
     st.write(f"Groups needing a look: **{len(M['triage'])}** · Groups where the action is 'Fix the pay': **{int((M['triage'].action=='Adjust').sum()) if len(M['triage']) else 0}**")
+    st.markdown("#### The flagged groups in one picture")
+    st.markdown(
+     '<div class="flag-key">'
+     '<span><span class="sw" style="background:#b1611a"></span><b>Fix the pay</b> \u2014 raise pay to close the gap</span>'
+     '<span><span class="sw" style="background:#96702a"></span><b>Write down the reason</b> \u2014 a fair reason may exist, but it must be written down and checked</span>'
+     '<span><span class="sw" style="background:#66788d"></span><b>Explained</b> \u2014 a fair reason we can already see explains the gap</span>'
+     '</div>', unsafe_allow_html=True)
+    st.caption("The colour key comes first, before the chart \u2014 and every bar below carries its word in words as well as its colour, so the meaning never rides on the colour alone.")
     _flag_chart = M["triage"].copy()
     _flag_chart["display_action"] = _flag_chart.action.map(
         {"Adjust": "Fix the pay", "Justify": "Write down the reason", "Explained": "Explained"})
     _flag_chart = _flag_chart.sort_values("gap_pct", ascending=False)
-    _flag_colors = {"Fix the pay": "#e67e22", "Write down the reason": "#f2b544", "Explained": "#7d93ad"}
-    _flag_config = {
-        "type": "bar",
-        "data": {
-            "labels": [f"{r.family} — Level {int(r.level)}" for r in _flag_chart.itertuples()],
-            "datasets": [{
-                "label": "Pay gap (%)",
-                "data": [float(x) for x in _flag_chart.gap_pct],
-                "actionLabels": list(_flag_chart.display_action),
-                "backgroundColor": [_flag_colors[x] for x in _flag_chart.display_action],
-                "borderColor": "#33475e", "borderWidth": 0.5,
-            }],
-        },
-        "options": {
-            "indexAxis": "y",
-            "plugins": {
-                "legend": {"display": False},
-                "tooltip": {"callbacks": {"label": "__FLAG_TOOLTIP__"}},
-            },
-            "scales": {
-                "x": {"beginAtZero": True, "ticks": {"maxTicksLimit": 6, "callback": "__PERCENT_TICK__"}},
-                "y": {"ticks": {"maxTicksLimit": 20}},
-            },
-        },
-    }
-    st.markdown("#### The flagged groups in one picture")
-    chartjs_chart("genderFlagChart", _flag_config, height=620, js_replacements={
-        "__FLAG_TOOLTIP__": """function(context) {
-          var action = context.dataset.actionLabels[context.dataIndex];
-          var meaning = action === 'Fix the pay' ? 'The pay should be raised to close this gap.' :
-            action === 'Write down the reason' ? 'A fair reason may exist, but it must be written down and checked.' :
-            'A fair reason we can already see explains this gap.';
-          return context.label + ': the pay gap is ' + context.parsed.x.toFixed(1) + '%. Label: ' + action + '. ' + meaning;
-        }""",
-        "__PERCENT_TICK__": "function(value) { return value + '%'; }",
-    })
-    st.caption("Orange means fix the pay, amber means write down the reason, and blue-grey means explained. The table above has the same groups and figures.")
+    _flag_colors = {"Fix the pay": "#b1611a", "Write down the reason": "#96702a", "Explained": "#66788d"}
+    _flag_rows = [{"label": f"{r.family} \u2014 Level {int(r.level)}", "gap": float(r.gap_pct),
+                   "action": r.display_action, "color": _flag_colors[r.display_action]}
+                  for r in _flag_chart.itertuples()]
+    _flag_aria = ("Bar chart of the groups flagged with a pay gap of 5% or more, biggest first. "
+                  "Each bar is labelled with its gap and what to do: fix the pay, write down the reason, or explained.")
+    d3_component("genderFlagBars", {"rows": _flag_rows, "aria": _flag_aria}, FLAG_BARS_JS,
+                 height=len(_flag_rows) * 32 + 26, aria_label=_flag_aria)
+    st.caption("The table above has the same groups and figures.")
     budget=st.slider("Money set aside to fix pay (the fix-pay budget)",0,int(M["cost_to_fix"]*1.5)+1000,int(M["cost_to_fix"]),step=5000)
     st.write(f"Fixing everything costs **{fmt(M['cost_to_fix'])}** ({fmt(M['cost_below_min'])} to bring people up to the low end of their range + {fmt(M['cost_adjust_groups'])} to fix the 'Fix the pay' groups). Your budget of {fmt(budget)} covers **{min(100, budget/M['cost_to_fix']*100 if M['cost_to_fix'] else 100):.0f}%** of the full fix. The order we spend in: people below the low end of their range first (that is the biggest legal and fairness risk), then the 'Fix the pay' groups.")
     _fix_csv = FIXLIST.rename(columns={"name":"Name","employee_id":"Employee ID","family":"Kind of job","level":"Level",
@@ -592,7 +1285,7 @@ with tabs[2]:
     st.caption(f"The system builds the fix list person by person — all {len(FIXLIST):,} people who get a raise, with the exact amount for each — in seconds. Putting that list together by hand from the tables above would take days. The groups flagged on this page are the same groups the fix list is priced from.")
     st.markdown("#### What we can honestly tell employees (written from the numbers above)")
     st.info(f"Northbridge Group publishes the pay range for every kind of job at every level. Our latest fairness check found a pay gap of {M['adjusted_gap_pct']:.1f}% for like-for-like work (same job, same level, same place) after accounting for fair reasons, {M['pct_in_band']:.0f}% of employees paid inside their published range, and a costed plan ({fmt(M['cost_to_fix'])}) to close the gaps we flagged this cycle. The pay ranges, the level descriptions, and what each promotion takes are open to every employee.")
-    st.write("Under the European pay-openness rules, a flagged group like the ones above can trigger a joint, detailed pay review with employee representatives. **Which of Northbridge's flagged groups would trigger that review is listed on Page 10**, next to the readiness table for each place we employ people.")
+    st.write("Under the European pay-openness rules, a flagged group like the ones above can trigger a joint, detailed pay review with employee representatives. **Which of Northbridge's flagged groups would trigger that review is listed on the How This System Works & the Rules page**, next to the readiness table for each place we employ people.")
     st.markdown("#### The same check, with race and background as the lens")
     st.caption("The system runs this second full check — every group, every job, every level — in seconds. Doing it by hand, on top of the gender check, would take days more.")
     st.write("Race and background are a **lens**, never a fair reason and never an input that sets pay — the check is identical to the gender check above, with the same fair reasons held equal (kind of job, level, place of work, time in the job, performance). White staff are the comparison group because they are the largest group. A gap is only shown for a group with at least 30 people in it.")
@@ -606,44 +1299,29 @@ with tabs[2]:
     st.dataframe(_rg_show, use_container_width=True, hide_index=True)
     _worst = RACE["by_group"][RACE["by_group"].group!="White"].leftover_gap_pct.abs().max()
     st.write(f"**What this shows:** once the fair reasons are held equal, the gap left for every racial group is small — the largest leftover gap in the table is {_worst:.1f} points either way, against {M['adjusted_gap_pct']:.1f}% for gender. Where a starting gap exists (for example the starting gap for Other / Multiracial staff), it is explained by the mix of jobs, levels, and places — which is why who gets hired and promoted into which jobs still matters, even when like-for-like pay is fair.")
+    st.markdown("#### The leftover gap by race \u2014 all staff, women, and men in one picture")
+    st.write("One chart with a switch, instead of three separate charts: pick whose pay to look at \u2014 all staff, women only, or men only \u2014 and the bars move to that view. The method is the same in every view: the leftover gap for each group against White staff **in that same view**, with the same fair reasons held equal. Orange means the group is paid less than White staff in that view once fair reasons are held equal; blue means paid more. A group with fewer than 30 people in a view is hatched and worded instead of given a number \u2014 too few people to judge.")
+    _race_views = {}
+    for _view in ["All staff", "Women", "Men"]:
+        _sub = RACEPOP[RACEPOP.view == _view]
+        _race_views[_view] = [{"group": r.group, "gap": float(r.leftover_gap_pct), "n": int(r.n), "shown": bool(r.shown)} for r in _sub.itertuples()]
+    _race_aria = ("Bar chart of the pay gap left after fair reasons, by race group, with a switch between all staff, women, and men. "
+                  "White staff are the comparison group at 0% in each view.")
+    d3_component("raceCombined", {"views": _race_views, "order": ["All staff", "Women", "Men"], "aria": _race_aria},
+                 RACE_COMBINED_JS, height=340, aria_label=_race_aria)
+    st.caption("The All staff view is the same check as the table above it. The Women and Men views run the identical check inside each group of staff.")
     if len(RACE["flagged"]):
         st.write(f"**Groups that need a look — the same 5% flag, job by job:** in {len(RACE['flagged'])} kinds of job at a single level, a group's middle pay sits 5% or more below White staff in that same job and level. These groups are small (the rule used: at least {RACE['min_cell']} people on each side), so treat each one as a prompt to look at the people in it — not as proof on its own.")
         _rf_show = RACE["flagged"].rename(columns={"family":"Kind of job","level":"Level","group":"Group","n_group":"People in the group","n_white":"White staff in the same job and level","gap_pct":"Pay gap (%)"})
         st.dataframe(_rf_show, use_container_width=True, hide_index=True)
         _race_flag_chart = RACE["flagged"].sort_values("gap_pct", ascending=False)
-        _race_flag_config = {
-            "type": "bar",
-            "data": {
-                "labels": [f"{r.family} — Level {int(r.level)} — {r.group}" for r in _race_flag_chart.itertuples()],
-                "datasets": [{
-                    "label": "Pay gap (%)",
-                    "data": [float(x) for x in _race_flag_chart.gap_pct],
-                    "actionLabels": ["Needs a look"] * len(_race_flag_chart),
-                    "backgroundColor": "#e67e22",
-                    "borderColor": "#b95f0e", "borderWidth": 0.5,
-                }],
-            },
-            "options": {
-                "indexAxis": "y",
-                "plugins": {
-                    "legend": {"display": False},
-                    "tooltip": {"callbacks": {"label": "__RACE_FLAG_TOOLTIP__"}},
-                },
-                "scales": {
-                    "x": {"beginAtZero": True, "ticks": {"maxTicksLimit": 6, "callback": "__PERCENT_TICK__"}},
-                    "y": {"ticks": {"maxTicksLimit": 7}},
-                },
-            },
-        }
+        _race_flag_rows = [{"label": f"{r.family} \u2014 Level {int(r.level)} \u2014 {r.group}", "gap": float(r.gap_pct),
+                            "action": "Needs a look", "color": "#b1611a"} for r in _race_flag_chart.itertuples()]
+        _race_flag_aria = "Bar chart of the flagged race groups, biggest gap first. Each bar is labelled with its gap and the words needs a look."
         st.markdown("#### The flagged race groups in one picture")
-        chartjs_chart("raceFlagChart", _race_flag_config, height=300, js_replacements={
-            "__RACE_FLAG_TOOLTIP__": """function(context) {
-              return context.label + ': the pay gap is ' + context.parsed.x.toFixed(1) +
-                '%. Label: needs a look. Look at the people in this small group before drawing a conclusion.';
-            }""",
-            "__PERCENT_TICK__": "function(value) { return value + '%'; }",
-        })
-        st.caption("The table above has the same groups and figures; this picture only makes the order easier to see.")
+        d3_component("raceFlagBars", {"rows": _race_flag_rows, "aria": _race_flag_aria}, FLAG_BARS_JS,
+                     height=len(_race_flag_rows) * 32 + 26, aria_label=_race_flag_aria)
+        st.caption("The table above has the same groups and figures; this picture only makes the order easier to see. Every bar carries its words as well as its colour.")
     else:
         st.write("**Groups that need a look:** no kind of job at any level has a group whose middle pay sits 5% or more below White staff in that same job and level, where both sides have at least 8 people.")
     st.write("**One closer look — women, split by race.** The leftover gap for each group of women, compared with White men, after the same fair reasons are held equal:")
@@ -651,9 +1329,9 @@ with tabs[2]:
     _wr_show = pd.DataFrame({"Group": _wr.group, "People": _wr.n, "Gap left after fair reasons (%)": _wr.leftover_gap_pct})
     st.dataframe(_wr_show, use_container_width=True, hide_index=True)
     st.write("The leftover gap is about the same for women of every background — around 3% — which points the problem at gender and promotion, not at one racial group of women. Any group with fewer than 30 people in it is left out of this table rather than shown with a shaky number.")
-    back_to_top()
+    next_button("4. Fair Pay & Open Pay Ranges")
 
-with tabs[3]:
+def page_offer():
     st.subheader("Compare the whole pay package, not just salary — and check an offer before it goes out")
     st.caption("The whole pay package means everything together: base salary, yearly bonus, stock / ownership awards, and benefits such as health cover and retirement saving.")
     with st.expander("How the numbers on this page were worked out"):
@@ -680,7 +1358,7 @@ with tabs[3]:
                        "Offer A — stock award over 4 years":[e1*.5,e1,e1*2],"Offer B — stock award over 4 years":[e2*.5,e2,e2*2]})
     st.dataframe(scen, use_container_width=True); st.caption("These are simple 'what if the stock is worth less or more' examples for this demo — including the effect of the company selling new shares, which makes each existing share worth a smaller slice of the company (called dilution). They are not predictions. Taxes differ from person to person and place to place, so get personal tax advice; this tool shows totals before tax only.")
     st.markdown("#### Offer Checker — this system checks a planned offer before it goes out")
-    st.caption("The system checks a planned offer against the range and against the people already doing the job in seconds — and writes the check into the decision record on Page 10, so nothing has to be typed up afterwards.")
+    st.caption("The system checks a planned offer against the range and against the people already doing the job in seconds — and writes the check into the decision record on the How This System Works & the Rules page, so nothing has to be typed up afterwards.")
     of=st.selectbox("Kind of job for the offer", list(FAMILIES), key="of"); ol=st.slider("Level for the offer",1,8,4,key="ol"); oloc=st.selectbox("Place of work for the offer", list(LOCATIONS), key="oloc")
     amt=st.number_input("Planned base salary", value=100000, step=1000)
     mn,mid,mx=band_for(of,ol,oloc)
@@ -724,7 +1402,7 @@ with tabs[3]:
         if safer is None:
             safer = float(mid); safer_basis = "the middle of the range"
         verdict_lines.append(f"**A safer offer: about {fmt(safer)}** ({safer_basis}).")
-    verdict_lines.append("**Next step:** the hiring manager's leader approves it in writing before the offer goes out, with the reason saved to the decision record on Page 10.")
+    verdict_lines.append("**Next step:** the hiring manager's leader approves it in writing before the offer goes out, with the reason saved to the decision record on the How This System Works & the Rules page.")
     _verdict_text = "\n\n".join(verdict_lines)
     if closing_verdict == "Safe to offer":
         st.success(_verdict_text)
@@ -732,9 +1410,19 @@ with tabs[3]:
         st.error(_verdict_text)
     else:
         st.warning(_verdict_text)
-    # H1: the decision record is real. Every check run here is written into
-    # this session's record, which Page 10 shows. A check is only added when
-    # its details change, so re-running the page does not pile up copies.
+    # Offer-checker memory: if an earlier check THIS SESSION was for the
+    # same kind of job at the same level and did not come back simply
+    # 'Safe to offer', say so under the verdict. The record itself lives
+    # on the How This System Works & the Rules page.
+    _earlier = [r for r in st.session_state.get("offer_checks", [])
+                if r["Kind of job"] == of and r["Level"] == ol and r["Verdict"] != "Safe to offer"]
+    if _earlier:
+        _prev = _earlier[-1]
+        st.info(f"**You checked a similar offer this session** \u2014 {_prev['Planned offer']} in {_prev['Place of work']}: {_prev['Verdict']}. Its record is on the How This System Works & the Rules page.")
+    # The decision record is real. Every check run here is written into
+    # this session's record, which the How This System Works & the Rules
+    # page shows. A check is only added when its details change, so
+    # re-running the page does not pile up copies.
     if "offer_checks" not in st.session_state:
         st.session_state["offer_checks"] = []
     _rec_key = (of, ol, oloc, amt, closing_verdict)
@@ -746,10 +1434,15 @@ with tabs[3]:
             "Planned offer": fmt(amt), "Pay range": f"{fmt(mn)}–{fmt(mx)}",
             "Verdict": closing_verdict,
             "Safer offer": (fmt(safer) if closing_verdict != "Safe to offer" else "—")})
-    st.caption("This check has been written into the decision record on Page 10 — open that page to see this session's record.")
-    back_to_top()
+    st.caption("This check has been written into the decision record on the How This System Works & the Rules page \u2014 open that page to see this session's record.")
+    noticed_box([
+        f"**This check compares against {len(peers)} people** who already do this job at this level {peer_place_note} \u2014 the same place the pay range above is for, unless there are too few people there to compare fairly.",
+        (f"**This planned offer is outside the pay range** \u2014 it cannot go out without a written approval from a person." if not (mn <= amt <= mx) else f"**This planned offer sits {range_position:.0%} of the way** from the low end to the top end of its pay range."),
+        f"**{len(st.session_state.get('offer_checks', []))} offer check(s) have been recorded this session** \u2014 every one is written into the decision record on the How This System Works & the Rules page.",
+    ])
+    next_button("5. Check a Job Offer")
 
-with tabs[4]:
+def page_compare():
     st.subheader(f"A simple, honest pay-guessing tool beats the usual rough guess — and it gives a range, not one made-up-exact number")
     st.caption("Comparing our pay with the outside market is called benchmarking. Here the system learns the pattern in our own pay (machine learning — it finds what drives pay in our data) and uses it to guess a fair salary for a job.")
     st.write(f"**Our pay-guessing tool (its technical name is a Ridge model — a simple, steady kind of pattern-finder), taught on our own data just now, and never given gender, race, or age to learn from:** on jobs it had not seen before (a held-back test set), its guess was off by about {fmt(M['model_mae'])} on average (technical name for that average miss: MAE). It explains the pattern in pay well — a goodness score of {M['model_r2']:.3f} out of 1.000 (technical name: R-squared; 1.000 would be perfect) — compared with the usual rough guess (just using the middle pay of people in the same job and level), which was off by about {fmt(M['baseline_mae'])} on average. {M['top_drivers']}")
@@ -773,6 +1466,14 @@ with tabs[4]:
     dmult=float(drift.strip("+%"))/100
     fall=int(((df.band_min*(1+dmult))>df.base_salary).sum())
     st.write(f"If pay ranges rise by **{drift}** to keep up with the market and people's pay does not move, **{fall} employees** would drop below the low end of their new range. At risk of being caught up by new hires today: **{M['compression_risk_n']}** long-serving employees are paid below the middle pay position of new starters in the same kind of job at the same level (called pay compression — it is unfair and it pushes good people to leave). How the system worked this out: it moved every pay range up by the market rise, then checked every single employee again — everyone counted, not a sample.")
+    _fam_keep = {f_: keep_up_cost(df[df.family == f_], dmult * 100) for f_ in FAMILIES}
+    _worst_keep_fam = max(_fam_keep, key=_fam_keep.get)
+    _fall8 = int(((df.band_min * 1.08) > df.base_salary).sum())
+    noticed_box([
+        f"**Keeping up bites hardest in {_worst_keep_fam}** \u2014 if ranges rise by {drift}, bringing everyone there back to the low end of their new range costs {fmt(_fam_keep[_worst_keep_fam])}, more than any other kind of job.",
+        f"**At a +8% market rise, {_fall8} people** would fall below the low end of their new range if their pay did not move \u2014 worked out by moving every range up 8% and checking every person again.",
+        f"**{M['compression_risk_n']} long-serving people are already at risk of pay compression** \u2014 paid below the middle pay position of new starters in the same kind of job at the same level.",
+    ])
     st.markdown("#### How our pay compares with the market (demo market figures)")
     st.caption("The system lines our middle up against the market middle for any job in seconds — with real survey data loaded, this is the check that used to take a pay team days of spreadsheet work.")
     st.write("**The market figures here are made up for this demo.** Real market pay comes from paid salary surveys, and this free demo does not have them — so use this section to see how the comparison works, not as real market pay.")
@@ -789,10 +1490,10 @@ with tabs[4]:
         st.write(f"**Verdict: we pay about {abs(_diff):.1f}% below the market for this job** — our middle of {fmt(_our_mid)} sits under the market middle of {fmt(_mkt_mid)}. Pay below the market is where good people start looking elsewhere.")
     else:
         st.write(f"**Verdict: we pay about {_diff:.1f}% above the market for this job** — our middle of {fmt(_our_mid)} sits over the market middle of {fmt(_mkt_mid)}.")
-    st.write("If a job shows below the market here, the Leader What-If Planner (Page 7) shows what keeping up would cost — the two pages use the same market-rise idea.")
-    back_to_top()
+    st.write("If a job shows below the market here, the Leader What-If Planner page shows what keeping up would cost — the two pages use the same market-rise idea.")
+    next_button("6. Compare Pay & Look Ahead")
 
-with tabs[5]:
+def page_merit():
     st.subheader("The budget splitter: a limited pot of raise money goes first to the problems that carry the most risk")
     st.caption("The yearly round of pay raises is called the merit cycle ('merit' means raises linked to how well someone works). The order the money is spent in is written down and approved by a person: 1) people paid below the low end of their range, 2) the 'Fix the pay' fairness groups, 3) raises for strong work, with whatever is left.")
     with st.expander("How the numbers on this page were worked out"):
@@ -808,7 +1509,33 @@ with tabs[5]:
     pool=M["total_base"]*pct/100; need1=M["cost_below_min"]; need2=M["cost_adjust_groups"]
     used1=min(pool,need1); used2=min(max(pool-used1,0),need2); left=max(pool-used1-used2,0)
     st.write(f"Money in the pot: **{fmt(pool)}**. Bringing everyone up to the low end of their range gets {fmt(used1)} of the {fmt(need1)} it needs; the 'Fix the pay' groups get {fmt(used2)} of the {fmt(need2)} they need; **{fmt(left)}** is left for raises for strong work. Fix-it money still missing after this pot: {fmt(max(need1-used1,0)+max(need2-used2,0))}.")
-    st.bar_chart(pd.DataFrame({"Money spent":[used1,used2,left]}, index=["People below the low end of their range","Fair-pay fixes","Raises for strong work"]))
+    _split_config = {
+        "type": "bar",
+        "data": {
+            "labels": ["People below the low end of their range", "Fair-pay fixes", "Raises for strong work"],
+            "datasets": [{
+                "label": "Money spent",
+                "data": [float(used1), float(used2), float(left)],
+                "backgroundColor": ["#14497e", "#b1611a", "#2563eb"],
+                "borderColor": "#33475e", "borderWidth": 0.5,
+            }],
+        },
+        "options": {
+            "indexAxis": "y",
+            "plugins": {
+                "legend": {"display": False},
+                "tooltip": {"callbacks": {"label": "__SPLIT_TOOLTIP__"}},
+            },
+            "scales": {
+                "x": {"beginAtZero": True, "ticks": {"maxTicksLimit": 6, "callback": "__MONEY_TICK__"}},
+                "y": {"ticks": {"maxTicksLimit": 3}},
+            },
+        },
+    }
+    chartjs_chart("meritSplitChart", _split_config, height=210, js_replacements={
+        "__SPLIT_TOOLTIP__": "function(context) { return context.label + ' get $' + Number(context.parsed.x).toLocaleString('en-US') + ' from this budget.'; }",
+        "__MONEY_TICK__": "function(value) { return '$' + Number(value).toLocaleString('en-US'); }",
+    })
     _months = ["January","February","March","April","May","June","July","August","September","October","November","December"]
     start_month = st.selectbox("Month the raises start", _months, index=0, key="merit_start_month")
     _months_paid = 12 - _months.index(start_month)
@@ -833,11 +1560,18 @@ with tabs[5]:
     _alloc = _alloc[_alloc.planned_raise>0].sort_values("planned_raise", ascending=False)
     _fam_alloc = _alloc.groupby("family").planned_raise.sum().reset_index()
     _fam_alloc = _fam_alloc[_fam_alloc.planned_raise>0].sort_values("planned_raise", ascending=False)
+    _shortfall = max(need1 - used1, 0) + max(need2 - used2, 0)
+    _top_fam = _fam_alloc.iloc[0] if len(_fam_alloc) else None
+    noticed_box([
+        (f"**{fmt(_shortfall)} of the fix is still unfunded at this budget** \u2014 the pot runs out before every problem is covered, in the spending order written above." if _shortfall > 0 else "**This budget covers the whole fix** \u2014 everyone below the low end of their range and every 'Fix the pay' group is fully funded, with money left for raises for strong work."),
+        f"**The planned raises move the leftover pay gap** from {M['adjusted_gap_pct']:.1f}% to about {_gap_after:.1f}% \u2014 the 'after' picture above shows the working.",
+        (f"**{_top_fam.family} takes the largest share of the fix money** \u2014 {fmt(float(_top_fam.planned_raise))} of the {fmt(pool)} pot." if _top_fam is not None else ""),
+    ])
     st.write("**Where the fix money goes, by kind of job:**")
     st.dataframe(pd.DataFrame({"Kind of job":_fam_alloc.family, "Fix money":_fam_alloc.planned_raise.map(fmt)}),
                  use_container_width=True, hide_index=True)
-    _family_palette = ["#14497e", "#2563eb", "#3f83c8", "#14b8a6", "#7fb0e6", "#8fc1ee",
-                       "#5b7ea6", "#2f6f9f", "#6fa8dc", "#9db8d2"]
+    _family_palette = ["#14497e", "#2563eb", "#3f83c8", "#11a393", "#6b95c3", "#6f96b9",
+                       "#5b7ea6", "#2f6f9f", "#6397c6", "#7d93a8"]
     _family_money = [round(float(x), 2) for x in _fam_alloc.planned_raise]
     _family_config = {
         "type": "bar",
@@ -855,16 +1589,17 @@ with tabs[5]:
                 "legend": {"display": False},
                 "tooltip": {"callbacks": {"label": "__FAMILY_TOOLTIP__"}},
             },
+            "indexAxis": "y",
             "scales": {
-                "x": {"ticks": {"maxTicksLimit": 10}},
-                "y": {"beginAtZero": True, "ticks": {"maxTicksLimit": 6, "callback": "__MONEY_TICK__"}},
+                "x": {"beginAtZero": True, "ticks": {"maxTicksLimit": 6, "callback": "__MONEY_TICK__"}},
+                "y": {"ticks": {"maxTicksLimit": 10}},
             },
         },
     }
     st.markdown("#### The fix money by kind of job, in one picture")
-    chartjs_chart("familyMoneyChart", _family_config, height=360, js_replacements={
+    chartjs_chart("familyMoneyChart", _family_config, height=400, js_replacements={
         "__FAMILY_TOOLTIP__": """function(context) {
-          return context.label + ' gets $' + Number(context.parsed.y).toLocaleString('en-US') +
+          return context.label + ' gets $' + Number(context.parsed.x).toLocaleString('en-US') +
             ' of planned fix money from this budget.';
         }""",
         "__MONEY_TICK__": "function(value) { return '$' + Number(value).toLocaleString('en-US'); }",
@@ -876,9 +1611,9 @@ with tabs[5]:
     st.download_button("Download the raise list from this budget (a file your payroll system can read)",
                        _alloc_csv.to_csv(index=False), file_name="merit-raise-list.csv", mime="text/csv")
     st.caption("The system writes the raise list for the whole company from the chosen budget in seconds — name by name, ready for payroll, instead of a spreadsheet built by hand.")
-    back_to_top()
+    next_button("7. Yearly Pay Raises & the Budget")
 
-with tabs[6]:
+def page_leader():
     st.subheader("Leader what-if: see what a decision does to people costs and profit before you make it")
     st.caption("Profit here is shown through one simple measure: people costs as a share of the money the company takes in (revenue). If that share rises, less is left over.")
     with st.expander("How the numbers on this page were worked out"):
@@ -920,7 +1655,7 @@ with tabs[6]:
         "Piece of the cost": ["Today's total people cost","Pay raises","Net new people","Keeping up with market pay rises","Fixing the fair-pay problems","New total people cost"],
         "Money": [fmt(M["total_labor_cost"]), fmt(sc["raises"]), fmt(sc["hires"]), fmt(sc["drift"]), fmt(sc["fix"]), fmt(new_cost)]})
     st.dataframe(_bridge, use_container_width=True, hide_index=True)
-    st.write("The Money View for Finance (Page 8) starts from the same today's-cost figure, so the two pages always agree.")
+    st.write("The Money View for Finance page starts from the same today's-cost figure, so the two pages always agree.")
     st.markdown("#### Two scenarios side by side")
     _presets = {
         "Do nothing at all": dict(merit_=0.0, hires_=0, freeze_=False, drift_=0.0, fixnow_=False),
@@ -936,10 +1671,18 @@ with tabs[6]:
         "Share of money taken in": [f"{new_cost/rev*100:.1f}%", f"{sc_b['total']/rev*100:.1f}%"],
         "Change from today": [fmt(new_cost-M["total_labor_cost"]), fmt(sc_b["total"]-M["total_labor_cost"])]})
     st.dataframe(_side, use_container_width=True, hide_index=True)
-    st.write(f"**Context from last cycle:** the leftover pay gap was {PRIOR['adjusted_gap_pct']:.1f}% last cycle and is {M['adjusted_gap_pct']:.1f}% now — and if the fair-pay problems are left alone, about {fmt(DO_NOTHING_COST)} is at risk from people leaving over pay (worked out on Page 1).")
-    back_to_top()
+    st.write(f"**Context from last cycle:** the leftover pay gap was {PRIOR['adjusted_gap_pct']:.1f}% last cycle and is {M['adjusted_gap_pct']:.1f}% now — and if the fair-pay problems are left alone, about {fmt(DO_NOTHING_COST)} is at risk from people leaving over pay (worked out on the Overview page).")
+    _pieces = {"Pay raises": sc["raises"], "Net new people": sc["hires"], "Keeping up with market pay rises": sc["drift"], "Fixing the fair-pay problems": sc["fix"]}
+    _big_piece = max(_pieces, key=_pieces.get)
+    _freeze_saving = (scenario(merit, hires, False, drift2, fixnow)["total"] - new_cost) if freeze else None
+    noticed_box([
+        f"**The biggest piece of this scenario is {_big_piece.lower()}** \u2014 {fmt(_pieces[_big_piece])} of the {fmt(new_cost - M['total_labor_cost'])} change from today (the cost breakdown above shows every piece).",
+        (f"**The Level 6 and above freeze saves {fmt(_freeze_saving)}** in this scenario \u2014 the raise skipped on the Level 6+ share of people costs, with new people costed below Level 6." if _freeze_saving is not None else f"**Keeping up with a {drift2:.1f}% market rise costs {fmt(sc['drift'])}** of this scenario's increase \u2014 without it, {_fall} people would fall below the low end of their new range."),
+        f"**This scenario puts people costs at {new_cost / rev * 100:.1f}% of the money taken in**, against {M['total_labor_cost'] / rev * 100:.1f}% today.",
+    ])
+    next_button("8. Leader What-If Planner")
 
-with tabs[7]:
+def page_money():
     st.subheader("Money view for finance: the true total cost, cash now vs. stock later, and the stock pool")
     st.caption("This is the view a chief financial officer (CFO) uses. P&L means the company's profit-and-loss account — the official record of money in and money out.")
     with st.expander("How the numbers on this page were worked out"):
@@ -951,46 +1694,29 @@ with tabs[7]:
          "5. **Split the year into quarters.** The yearly total is split evenly over the four quarters of the year — a simple, stated split.\n"
          "6. **Work out the stock pool from the real grants.** One year's worth of stock is added up from every current grant in the staff list (each grant is earned over 4 years, so a quarter of each grant counts for one year). That dollar figure is turned into shares at a made-up share price of $25 a share, stated openly. The shares set aside (2,000,000, a made-up demo figure) are divided by the shares used in a year to show how many years of awards are left at the current speed. If you load your own budget file, its figures replace the demo budgets in the table — and the table says which it is showing.\n"
         )
+    _fc_all = df.groupby("cost_center").fully_loaded.sum()
+    _bd_all = _fc_all * np.linspace(0.94, 1.06, len(_fc_all))
+    _var_all = (_fc_all - _bd_all) / _bd_all * 100
+    _yrs_pool = POOL_SHARES / (M["stock_yearly_dollars"] / SHARE_PRICE)
+    noticed_box([
+        f"**The budget code furthest over its plan is {_var_all.idxmax()}** \u2014 its expected true cost sits {float(_var_all.max()):.1f}% above its planned budget (demo budgets \u2014 the table below shows the working, and a budget file you load replaces them).",
+        f"**The stock pool lasts about {_yrs_pool:.1f} years at the current speed** \u2014 {fmt(M['stock_yearly_dollars'])} of stock awards vest each year, worked out from the grants people actually hold.",
+        f"**Base pay is {float(df.base_salary.sum() / df.total_cash.sum() * 100):.0f}% of all cash pay** \u2014 the part of people cost that cannot easily come down; bonuses and overtime make up the rest and can move with the year.",
+    ])
     st.write(f"On top of every $1 of pay and benefits, this demo assumes the company pays another 32 cents in benefits, payroll taxes, and other employer costs (that extra-cost rate is called the load factor, and 1.32 is a made-up demo figure). True total cost: **{fmt(M['total_labor_cost'])}**, on base pay of {fmt(M['total_base'])}. "
              f"Pay handed over in cash (base pay + bonuses + overtime): {fmt(float(df.total_cash.sum()))}. Pay that is not cash today: the stock awards, worth {fmt(float(df.equity_grant_value.sum()/4))} for each year of the 4 years they are earned over. "
              f"Costs that cannot easily come down: base pay is {float(df.base_salary.sum()/df.total_cash.sum()*100):.0f}% of all cash pay — the rest (bonuses and overtime) can go up or down with the year.")
-    _cost_parts = [
-        ("Base pay", float(df.base_salary.sum())),
-        ("Bonuses", float(df.bonus.sum())),
-        ("Overtime", float(df.overtime.sum())),
-        ("Stock awards — one year's worth", float(round(df.equity_grant_value.sum() / 4))),
-    ]
-    _cost_parts.append((
-        "Benefits, payroll taxes and other employer costs",
-        float(round(M["total_labor_cost"]) - sum(value for _, value in _cost_parts)),
-    ))
-    _cost_config = {
-        "type": "doughnut",
-        "data": {
-            "labels": [label for label, _ in _cost_parts],
-            "datasets": [{
-                "label": "People cost",
-                "data": [int(value) for _, value in _cost_parts],
-                "backgroundColor": ["#14497e", "#2563eb", "#7fb0e6", "#14b8a6", "#8a9cae"],
-                "borderColor": "#ffffff", "borderWidth": 2,
-            }],
-        },
-        "options": {
-            "cutout": "58%",
-            "plugins": {
-                "legend": {"position": "bottom", "labels": {"boxWidth": 14}},
-                "tooltip": {"callbacks": {"label": "__COST_TOOLTIP__"}},
-            },
-        },
-    }
+    _cost_parts = cost_parts()
+    _dough_colors = ["#14497e", "#2563eb", "#6b95c3", "#11a393", "#8394a5"]
+    _dough_data = {"parts": [{"label": _lbl, "value": int(round(_v)), "color": _dough_colors[_i]}
+                             for _i, (_lbl, _v) in enumerate(_cost_parts)],
+                   "total": fmt(M["total_labor_cost"]),
+                   "aria": ("Doughnut chart of the true total people cost, " + fmt(M["total_labor_cost"]) + ", split into base pay, bonuses, "
+                            "overtime, one year's worth of stock awards, and benefits, payroll taxes and other employer costs. "
+                            "Every part is labelled outside the circle with its name and its dollars.")}
     st.markdown("#### Where the money goes, in one picture")
-    chartjs_chart("costSplitChart", _cost_config, height=380, js_replacements={
-        "__COST_TOOLTIP__": """function(context) {
-          return context.label + ' is $' + Number(context.parsed).toLocaleString('en-US') +
-            ' of the $363,075,173 true total cost.';
-        }""",
-    })
-    st.caption("The five parts add up to the true total cost in the words above: base pay, bonuses, overtime, one year's worth of stock awards, and the employer costs added on top.")
+    d3_component("costDoughnut", _dough_data, DOUGHNUT_JS, height=450, aria_label=_dough_data["aria"])
+    st.caption("The five parts add up to the true total cost in the words above: base pay, bonuses, overtime, one year's worth of stock awards, and the employer costs added on top. The ring turns slowly; the labels stay upright so they can always be read.")
     bud=df.groupby("cost_center").fully_loaded.sum().reset_index().rename(columns={"fully_loaded":"forecast"})
     bud["budget"]=bud.forecast*np.linspace(0.94,1.06,len(bud))
     _budget_file = st.file_uploader("Load your real budget file (a CSV with two columns: cost center, budget)", type=["csv"], key="budget_upload")
@@ -1018,12 +1744,12 @@ with tabs[7]:
     _q = M["total_labor_cost"]/4
     st.dataframe(pd.DataFrame({"Quarter":["Quarter 1","Quarter 2","Quarter 3","Quarter 4"],
                                "People cost (even split of the year)":[fmt(_q)]*4}), use_container_width=True, hide_index=True)
-    st.write("A simple, stated split: the yearly total divided evenly by four. Raises that start part-way through the year change the quarters they land in — the Yearly Pay Raises page (Page 6) shows the year-1 effect of the start month you choose there.")
+    st.write("A simple, stated split: the yearly total divided evenly by four. Raises that start part-way through the year change the quarters they land in — the Yearly Pay Raises & the Budget page shows the year-1 effect of the start month you choose there.")
     annual_grant_shares = M["stock_yearly_dollars"]/SHARE_PRICE  # derived from the real grant data, at the stated demo share price
     st.write(f"**Stock pool:** {POOL_SHARES:,} shares are set aside for employee stock awards (a made-up demo figure, stated openly). The burn rate is worked out from the grants people actually hold in this data: one year's worth of vesting across all current grants is {fmt(M['stock_yearly_dollars'])}, which at a made-up share price of {fmt(SHARE_PRICE)} a share is about **{annual_grant_shares:,.0f} shares a year** → **about {POOL_SHARES/annual_grant_shares:.1f} years ({POOL_SHARES/annual_grant_shares*12:.0f} months)** of stock left at the current speed. How this system helps finance: it adds up every grant in the company to get the burn rate, and flags the budget differences in the table above, straight from the numbers — instead of someone hunting for them by hand. Run-rate — what a cost works out to over a full year at the current pace — is the basis for the yearly figures on this page.")
-    back_to_top()
+    next_button("9. Money View for Finance")
 
-with tabs[8]:
+def page_ask():
     st.subheader("Ask questions and get answers taken only from this app's numbers — every answer shows the numbers it used")
     with st.expander("How the numbers on this page were worked out"):
         st.markdown(
@@ -1032,12 +1758,29 @@ with tabs[8]:
          "3. **Show the numbers used.** Each answer ends by naming the numbers it used, so anyone can check it against the page it came from.\n"
          "4. **The employee summary works the same way.** The one-page summary reads only that one employee's own row — their pay, their range, their bonus, overtime, and stock. Nothing is made up.\n"
         )
-    q=st.selectbox("Question", ["Is our pay fair?","What does it cost to fix?","Where is the biggest risk?","Who falls below band?"])
-    answers={"Is our pay fair?":f"Mostly yes, with problems in a few places. The pay gap left after accounting for fair reasons is {M['adjusted_gap_pct']:.1f}%, and {M['pct_in_band']:.1f}% of people are paid inside their pay range. Numbers used: the adjusted pay gap and the share of people inside their range.",
-     "What does it cost to fix?":f"{fmt(M['cost_to_fix'])} ({M['cost_pct_payroll']:.2f}% of all base pay): {fmt(M['cost_below_min'])} to bring people up to the low end of their range + {fmt(M['cost_adjust_groups'])} to fix the 'Fix the pay' groups. Numbers used: the worked-out cost of the fixes.",
-     "Where is the biggest risk?":f"In who gets promoted into level 6 and above (women {M['promo_female']:.1f}% vs men {M['promo_male']:.1f}%), in who gets overtime, and in stock awards for senior staff ({M['equity_gap_pct']:.1f}% gap between women's middle stock award and men's middle stock award). Numbers used: promotion, overtime, and stock-award figures.",
-     "Who falls below band?":f"{M['below_min_n']} employees are paid below the low end of their pay range today. Numbers used: the count of people outside their range."}
-    st.info(answers[q])
+    _worst_flag = M["triage"].sort_values("gap_pct", ascending=False).iloc[0] if len(M["triage"]) else None
+    noticed_box([
+        f"**{M['below_min_n']} people are paid below the low end of their pay range today** \u2014 tap 'Who falls below band?' below, or type your own question in the chat box.",
+        (f"**The biggest flagged gap is {_worst_flag.family} at Level {int(_worst_flag.level)} \u2014 {float(_worst_flag.gap_pct):.1f}%** \u2014 ask 'Which groups are flagged?' in the chat box to see the picture." if _worst_flag is not None else ""),
+        f"**Fixing everything costs {fmt(M['cost_to_fix'])} \u2014 {M['cost_pct_payroll']:.2f}% of all base pay** \u2014 ask 'What does the fix cost as a share of payroll?' to hear it back.",
+    ])
+    st.markdown("**Quick questions \u2014 tap one:**")
+    _preset_qs = ["Is our pay fair?", "What does it cost to fix?", "Where is the biggest risk?", "Who falls below band?"]
+    _pc1, _pc2 = st.columns(2)
+    for _i, _pq in enumerate(_preset_qs):
+        (_pc1 if _i % 2 == 0 else _pc2).button(_pq, key=f"preset_q_{_i}", on_click=_ask_preset, args=(_pq,), use_container_width=True)
+    st.markdown("#### Ask your own question about the numbers")
+    st.caption("Type a question in your own words and the system answers from this app's numbers only \u2014 the same figures the other pages show. If a question cannot be answered from these numbers, the system says so and lists what it can answer. The conversation is kept only for this visit.")
+    for _msg in st.session_state.get("chat_history", []):
+        with st.chat_message(_msg["role"]):
+            st.markdown(_msg["text"])
+    _ci1, _ci2 = st.columns([5, 1])
+    with _ci1:
+        st.text_input("Your question", key="chat_q", label_visibility="collapsed",
+                      placeholder="Ask about the numbers \u2014 e.g. 'What does the fix cost as a share of payroll?'",
+                      on_change=_chat_submit)
+    with _ci2:
+        st.button("Ask", key="chat_ask_btn", on_click=_chat_submit, use_container_width=True)
     st.caption("Names are made up for this demo, like everything else about Northbridge.")
     def _emp_label(eid):
         r=df[df.employee_id==eid].iloc[0]
@@ -1053,9 +1796,9 @@ with tabs[8]:
     elif e.level>=6: _stmt.append("no stock / ownership award this time (stock awards start at Level 6 and are not guaranteed)")
     _stmt.append(f"benefits score {e.benefits_score} out of 100. Whole pay package, one-year view: {fmt(e.total_rewards)}.")
     st.info(", ".join(_stmt))
-    back_to_top()
+    next_button("10. Ask the Numbers")
 
-with tabs[9]:
+def page_system():
     st.subheader("Help from this system that you can defend: what it uses, what it never uses, and a person in charge at every step")
     with st.expander("How the numbers on this page were worked out"):
         st.markdown(
@@ -1063,9 +1806,15 @@ with tabs[9]:
          "2. **The fairness results are the shared results.** They come from the same workings as the Fair Pay page — this page does not work them out a second time.\n"
          "3. **The suggestions list uses shared numbers.** Each suggestion in the list uses the cost to fix, the count of flagged groups, or the promotion shares already worked out in the shared engine.\n"
          "4. **Nothing here is approved.** Every suggestion starts as 'Waiting for a person to approve', because a person must decide before anything changes.\n"
-         "5. **The decision record is this session's real record.** Every offer checked on Page 4 during this visit is written into it at the moment it is checked — the job, the place, the offer, the verdict, and the safer figure where there was one. It starts empty each visit and holds only this visit's checks.\n"
+         "5. **The decision record is this session's real record.** Every offer checked on the Check a Job Offer page during this visit is written into it at the moment it is checked — the job, the place, the offer, the verdict, and the safer figure where there was one. It starts empty each visit and holds only this visit's checks.\n"
          "6. **The readiness table is a plain summary.** Each place Northbridge employs people is matched to the pay-openness rules that apply there, in plain words. It is general information, not legal advice.\n"
         )
+    _trig_n = int(M["triage"].action.isin(["Adjust", "Justify"]).sum()) if len(M["triage"]) else 0
+    _n_checks = len(st.session_state.get("offer_checks", []))
+    noticed_box([
+        f"**{len(M['triage'])} groups are flagged** at a pay gap of 5% or more on the Fair Pay page \u2014 {_trig_n} of them would trigger a joint pay review if the European rule applied (the list is further down this page).",
+        (f"**{_n_checks} offer check(s) sit in this session's decision record** below \u2014 each was written in at the moment it was checked on the Check a Job Offer page." if _n_checks else "**No offer has been checked yet this session** \u2014 the decision record below stays empty until the first check is run on the Check a Job Offer page."),
+    ])
     st.write("**Fact sheet about the pay-guessing tool (called a model card):** the facts it is allowed to use are the kind of job, the level, the place of work, time in the job, and work performance. **Never used to set pay:** gender, race or background, and age — those are used only to *check* whether outcomes are fair. Fairness checks run on this data: the like-for-like pay-gap check (a regression — a math check that compares people in the same job, level, and place), sorting groups with a gap of 5% or more into 'Fix the pay / Write down the reason / Explained,' comparing who gets promoted, and comparing overtime and stock awards. The results are the worked-out numbers on the Fair Pay page.")
     st.write("**A person is always in charge (called human-in-the-loop):** the system suggests, flags problems, and writes first drafts. A person approves every job offer, every pay fix, and every promotion. The system never changes anyone's pay, never sends a pay summary on its own, and every suggestion it makes is written down in the list below.")
     st.markdown("**How we check the checker — step by step:**")
@@ -1085,7 +1834,7 @@ with tabs[9]:
     st.caption("The system writes every offer check into this record the moment it happens — nobody has to type up a record after the fact.")
     _checks = st.session_state.get("offer_checks", [])
     if not _checks:
-        st.write("**Nothing checked yet this session.** Run a check on the Check a Job Offer page (Page 4) and it will appear here — the job, the place, the planned offer, the verdict, and the safer figure where there was one. The record starts empty on each visit and holds only this visit's checks.")
+        st.write("**Nothing checked yet this session.** Run a check on the Check a Job Offer page and it will appear here — the job, the place, the planned offer, the verdict, and the safer figure where there was one. The record starts empty on each visit and holds only this visit's checks.")
     else:
         _rec_show = pd.DataFrame([{k: v for k, v in r.items() if k != "_key"} for r in _checks])
         st.dataframe(_rec_show, use_container_width=True, hide_index=True)
@@ -1097,7 +1846,7 @@ with tabs[9]:
     st.write("This is a general summary, not legal advice — ask a lawyer to check the current law for every place you employ people.")
     _trigger = M["triage"][M["triage"].action.isin(["Adjust","Justify"])] if len(M["triage"]) else M["triage"]
     st.markdown("#### Groups that would trigger a joint pay review under the European rule")
-    st.write("The European rule says: where a group's pay gap is 5% or more and cannot be explained by fair reasons, the company must carry out a joint, detailed pay review with employee representatives. Northbridge is not under that rule in this demo — but if it applied, these flagged groups from the Fair Pay page (Page 3) would trigger it: the 'Fix the pay' groups and the 'Write down the reason' groups. The 'Explained' groups would not, because a fair reason is already on record for them.")
+    st.write("The European rule says: where a group's pay gap is 5% or more and cannot be explained by fair reasons, the company must carry out a joint, detailed pay review with employee representatives. Northbridge is not under that rule in this demo — but if it applied, these flagged groups from the Fair Pay page would trigger it: the 'Fix the pay' groups and the 'Write down the reason' groups. The 'Explained' groups would not, because a fair reason is already on record for them.")
     if len(_trigger):
         _trig_show = _trigger.assign(action=_trigger.action.map({"Adjust":"Fix the pay","Justify":"Write down the reason"})).rename(columns={"family":"Kind of job","level":"Level","gap_pct":"Pay gap (%)","action":"What to do"})
         st.dataframe(_trig_show[["Kind of job","Level","Pay gap (%)","What to do"]], use_container_width=True, hide_index=True)
@@ -1105,4 +1854,34 @@ with tabs[9]:
     else:
         st.write("No flagged groups would trigger a joint pay review if the European rule applied.")
     st.caption("Where the ideas came from (methods only, rebuilt in our own words, except for the projects marked MIT, which allow re-use): Comp Decoder, Comparator (MIT), Tanzil-Ali-Rizvi pay-equity-audit, jeremyboyd pay_equity, JoeAbad salary-benchmarking (MIT). Every Northbridge number is made up for this demo.")
-    back_to_top()
+    next_button("2. How This System Works & the Rules")
+
+
+# ---------------------------------------------------------------------------
+# Page-by-page navigation: one page at a time. The radio above the page is
+# bound to st.session_state; the Next button at the foot of every page sets
+# the same state (and asks for a scroll back to the #top anchor), so the app
+# reads as a flow, page by page, instead of ten tabs at once.
+# ---------------------------------------------------------------------------
+PAGES = [("1. Overview", page_overview),
+         ("2. How This System Works & the Rules", page_system),
+         ("3. Jobs, Levels & Career Paths", page_jobs),
+         ("4. Fair Pay & Open Pay Ranges", page_fairpay),
+         ("5. Check a Job Offer", page_offer),
+         ("6. Compare Pay & Look Ahead", page_compare),
+         ("7. Yearly Pay Raises & the Budget", page_merit),
+         ("8. Leader What-If Planner", page_leader),
+         ("9. Money View for Finance", page_money),
+         ("10. Ask the Numbers", page_ask)]
+if st.session_state.pop("_scroll_top", False):
+    components.html("""<script>
+      try {
+        var p = window.parent;
+        p.scrollTo(0, 0);
+        var el = p.document.getElementById('top');
+        if (el) { el.scrollIntoView(); }
+        if (p.location) { p.location.hash = 'top'; }
+      } catch (e) {}
+    </script>""", height=0)
+_current_page = st.radio("Go to a page", PAGE_LABELS, key="page_nav", horizontal=True)
+dict(PAGES)[_current_page]()

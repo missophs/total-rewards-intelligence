@@ -26,6 +26,61 @@ time:
   pay-openness laws — plus last cycle's result next to this cycle's, so
   leaders can see whether the gap is closing, and what doing nothing costs
 
+## How the app is laid out
+
+The app moves **page by page**: a page selector at the top shows one page at
+a time, and every page ends with a "Next" button. The order is: 1 Overview ·
+2 How This System Works & the Rules · 3 Jobs, Levels & Career Paths ·
+4 Fair Pay & Open Pay Ranges · 5 Check a Job Offer · 6 Compare Pay & Look
+Ahead · 7 Yearly Pay Raises & the Budget · 8 Leader What-If Planner ·
+9 Money View for Finance · 10 Ask the Numbers. Pages refer to each other by
+name, never by number.
+
+- A short box near the start — **"How the pay bands were built — and where
+  they came from"** — explains the band formula in plain words (a starting
+  middle pay per kind of job, ×1.27 per level up, × a place factor, range =
+  middle ±15%) and states honestly that the bands were built by formula for
+  this demo, not bought from a salary survey. It appears in Start Here and
+  again at the top of the Jobs page.
+- Every page carries a **"What the system noticed"** box: two or three short
+  bullets computed from that page's own numbers (for example, groups sitting
+  just under the 5% flag line, or the band with the most people below its
+  low end) — real calculations on the page's data, not canned text.
+- The Overview gap picture is a **waterfall** (D3): starting gap 12.4%, the
+  9.3 points explained by fair reasons stepping down, and the 3.0% left over
+  carrying the label "Fixing this part costs $2,285,333".
+- On the Fair Pay page the **colour key sits above** the flagged-groups
+  chart, and every bar also carries its word in words ("Fix the pay",
+  "Write down the reason", "Explained") — meaning never rides on colour
+  alone. The three colours (and the chart blues) were darkened until they
+  pass WCAG contrast checks against white (flag colours now 4.5:1 or
+  better; chart colours 3.1:1 or better).
+- The race check is **one combined chart** (D3) with a three-way switch —
+  All staff / Women / Men — and the bars animate between views. All three
+  views run the identical check inside that group of staff, against White
+  staff in the same view; a group under 30 people in a view is hatched and
+  worded "too few people to judge" instead of given a number.
+- The Money View cost picture is a **doughnut** (D3) with the labels
+  outside the circle on leader lines (name + dollars for each of the five
+  parts), the total in the centre, and the ring turning slowly while the
+  labels stay upright (the turning stops for visitors who prefer reduced
+  motion).
+- The raise-budget charts use **horizontal bars with full names** — no
+  vertical or cut-off category labels anywhere.
+- The offer checker **remembers this session**: if an earlier check for the
+  same kind of job at the same level did not come back "Safe to offer", the
+  new check says so under its verdict and points to the decision record on
+  the How This System Works & the Rules page.
+- Ask the Numbers has a **chat box**: type a question in your own words and
+  the system answers from this app's numbers only, using a local,
+  deterministic question-matcher (about 25 topics — the fix and its share
+  of payroll, the gap, race gaps, flagged groups, the stock pool, budgets,
+  the trend, and more). Every answer names the figures it used. A question
+  the numbers cannot answer gets an honest "I can't answer that from these
+  numbers yet" plus a list of what it can answer — it never invents a
+  figure. The conversation is kept only for the visit; the preset questions
+  remain above the box as quick-tap suggestions.
+
 **Every number is made up.** Northbridge Group is an invented company with
 about 2,500 made-up employees, created the same way every time from a fixed
 starting point (a "seed"), so the results do not change between runs. No real
@@ -59,7 +114,10 @@ a person approves every pay decision.
 7. The same fairness check is run with race as the lens: starting gaps by
    group, the gap left after the same fair reasons, job-by-job flags at 5%
    or more (only where each side has at least 8 people), and women split by
-   race (only shown for groups of at least 30 people).
+   race (only shown for groups of at least 30 people). The combined race
+   chart's Women and Men views run the identical check inside each of those
+   groups of staff, against White staff in the same view — the only new
+   figures in the page-by-page rebuild, produced by the same method.
 8. "Last cycle" is a second made-up dataset, built the same way with a
    bigger built-in gap (5.6% left after fair reasons, vs 3.0% now), so the
    app can show the direction honestly. The market figures on the Compare

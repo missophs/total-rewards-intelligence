@@ -489,6 +489,37 @@ def fix_components(df, M):
                 if lift>0: adjust[r.employee_id]=adjust.get(r.employee_id,0.0)+lift
     return pd.Series(below, dtype=float), pd.Series(adjust, dtype=float)
 
+def race_audit_by_population(df):
+    """Leftover pay gap by race group within three populations — all staff,
+    women only, and men only — for the Fair Pay page's combined race chart.
+    One consistent method for all three views: the identical fair-reasons
+    check as race_audit (kind of job, level, place of work, time in the job,
+    performance held equal), run inside the selected population, with that
+    population's White staff — its largest group — as the comparison.
+    The 'All staff' view therefore matches race_audit's by_group figures.
+    A group with fewer than RACE_MIN_GROUP people in the population is
+    marked shown=False: too few people to judge, so no number is quoted."""
+    views = [("All staff", df),
+             ("Women", df[df.gender == "Female"]),
+             ("Men", df[df.gender == "Male"])]
+    races = [r for r in ["Black", "Hispanic/Latino", "Asian", "Other / Multiracial"]
+             if r in set(df.race_ethnicity)]
+    rows = []
+    for view, sub in views:
+        X = _design(sub, ["family", "level_label", "location"],
+                    extra=["tenure_years", "performance"])
+        for r in races:
+            X[f"race::{r}"] = (sub.race_ethnicity == r).astype(float).values
+        y = np.log(sub.base_salary.values)
+        ols = LinearRegression().fit(X, y); cols = list(X.columns)
+        for r in ["White"] + races:
+            g = sub[sub.race_ethnicity == r]
+            leftover = 0.0 if r == "White" else float(-ols.coef_[cols.index(f"race::{r}")] * 100)
+            rows.append(dict(view=view, group=r, n=int(len(g)),
+                             leftover_gap_pct=round(leftover, 1),
+                             shown=bool(len(g) >= RACE_MIN_GROUP)))
+    return pd.DataFrame(rows)
+
 # Made-up market figures for the demo (Page 5). Real survey data is not free,
 # so these are invented factors per kind of job, applied to Northbridge's own
 # range middle. They are labeled as made-up wherever they are shown.
