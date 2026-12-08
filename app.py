@@ -69,6 +69,10 @@ st.markdown("""
     background:#ffffff; border:1px solid var(--nb-line); border-radius:8px;
     padding:4px 14px 8px 14px; margin:10px 0;
   }
+  /* The #top anchor the Next button scrolls to: the scroll margin leaves
+     room for the app header, so the page title lands fully visible
+     instead of partly cut at the top. */
+  #top{ scroll-margin-top:110px; height:2px; }
   /* The flagged-groups colour key, shown above the chart it belongs to. */
   .flag-key{ display:flex; flex-wrap:wrap; gap:0.5rem 1.2rem; margin:6px 0 2px 0; }
   .flag-key .sw{
@@ -123,6 +127,13 @@ def next_button(current_label):
     st.markdown("---")
     st.button(text, key=f"next_btn_{idx}", on_click=_go_to, args=(target,), use_container_width=True)
 
+def _html_bold(text):
+    """Turn **bold** markdown markers into <strong> tags. Text placed
+    inside a raw-HTML box is never markdown-parsed, so without this the
+    markers would show literally in the box."""
+    import re as _re
+    return _re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
+
 def noticed_box(bullets):
     """'What the system noticed' — one recognisable callout, styled by the
     global design block, shown on every page. Each bullet is a real
@@ -132,20 +143,24 @@ def noticed_box(bullets):
     bullets = [b for b in bullets if b]
     if not bullets:
         return
-    items = "".join(f"<li>{b}</li>" for b in bullets[:3])
+    items = "".join(f"<li>{_html_bold(b)}</li>" for b in bullets[:3])
     st.markdown(f'<div class="noticed-box"><div class="nb-title">What the system noticed</div><ul>{items}</ul></div>',
                 unsafe_allow_html=True)
 
 def bands_box():
     """How the pay bands were built — and where they came from. Shown in
     Start Here and at the top of the Jobs page, so the first question a
-    leader asks about the bands is answered before it is asked."""
+    leader asks about the bands is answered before it is asked. The box
+    is raw HTML, so its content is written as HTML too — markdown markers
+    inside a raw-HTML block are never parsed and would show literally."""
     st.markdown(
-     '<div class="bands-box">\n'
-     "#### How the pay bands were built — and where they came from\n"
-     "- **One formula for every band:** each kind of job starts from a starting middle pay at Level 1, the middle pay grows by **\u00d71.27 for each level up**, and then it is adjusted for the place of work (for example New York is \u00d71.25, because pay there has to stretch further).\n"
-     "- **The range is the middle \u00b115%** — the low end is 85% of the middle and the top end is 115%, the same rule for every job.\n"
-     "- **Honest note:** these bands were built by that formula for this made-up demo company — they were not bought from a salary survey. A real company would set the starting middles from survey data and keep this same shape.\n"
+     '<div class="bands-box">'
+     "<h4>How the pay bands were built — and where they came from</h4>"
+     "<ul>"
+     "<li><strong>One formula for every band:</strong> each kind of job starts from a starting middle pay at Level 1, the middle pay grows by <strong>\u00d71.27 for each level up</strong>, and then it is adjusted for the place of work (for example New York is \u00d71.25, because pay there has to stretch further).</li>"
+     "<li><strong>The range is the middle \u00b115%</strong> — the low end is 85% of the middle and the top end is 115%, the same rule for every job.</li>"
+     "<li><strong>Honest note:</strong> these bands were built by that formula for this made-up demo company — they were not bought from a salary survey. A real company would set the starting middles from survey data and keep this same shape.</li>"
+     "</ul>"
      "</div>", unsafe_allow_html=True)
 
 def near_flag_groups():
@@ -162,19 +177,27 @@ def near_flag_groups():
                 rows.append((fam, int(lv), round(float(gap), 1)))
     return sorted(rows, key=lambda r: -r[2])
 
-def cost_parts():
-    """The five parts of the true total people cost, worked out from the
-    staff list exactly as the Money View page states them: base pay,
-    bonuses, overtime, one year's worth of stock awards, and the employer
-    costs added on top (the load) as the balancing part — so the five
-    parts always add up to the stated total, to the dollar."""
-    parts = [("Base pay", float(df.base_salary.sum())),
-             ("Bonuses", float(df.bonus.sum())),
-             ("Overtime", float(df.overtime.sum())),
-             ("Stock awards — one year's worth", float(round(df.equity_grant_value.sum() / 4)))]
-    parts.append(("Benefits, payroll taxes and other employer costs",
-                  float(round(M["total_labor_cost"]) - sum(v for _, v in parts))))
+def cost_parts_by_name():
+    """The five parts of the true total people cost as ONE ordered dict,
+    label -> dollars, worked out from the staff list exactly as the Money
+    View page states them: base pay, bonuses, overtime, one year's worth
+    of stock awards, and the employer costs added on top (the load) as the
+    balancing part — so the five parts always add up to the stated total,
+    to the dollar. Every reader of these figures (the doughnut chart, the
+    chat answers) reads them from this dict BY NAME, so a label and its
+    figure can never drift apart into separate arrays."""
+    parts = {"Base pay": float(df.base_salary.sum()),
+             "Bonuses": float(df.bonus.sum()),
+             "Overtime": float(df.overtime.sum()),
+             "Stock awards — one year's worth": float(round(df.equity_grant_value.sum() / 4))}
+    parts["Benefits, payroll taxes and other employer costs"] = (
+        float(round(M["total_labor_cost"])) - sum(parts.values()))
     return parts
+
+def cost_parts():
+    """The five parts as (label, dollars) pairs, read straight from the
+    one by-name dict above — never built as a separate list."""
+    return list(cost_parts_by_name().items())
 
 # ---------------------------------------------------------------------------
 # Ask the Numbers — the chat box. NOT person-to-person chat: the visitor
@@ -429,16 +452,6 @@ def _ask_preset(qtext):
     hist.append({"role": "user", "text": qtext})
     hist.append({"role": "assistant", "text": _PRESET_ANSWERS[qtext]})
 
-def _chat_submit():
-    """Send the typed question: it and its grounded answer join this
-    session's chat history, and the box is cleared for the next question."""
-    qtext = st.session_state.get("chat_q", "").strip()
-    if not qtext:
-        return
-    hist = st.session_state.setdefault("chat_history", [])
-    hist.append({"role": "user", "text": qtext})
-    hist.append({"role": "assistant", "text": _chat_answer(qtext)})
-    st.session_state["chat_q"] = ""
 def chartjs_chart(frame_id, config, height=360, js_replacements=None):
     """Render one Chart.js chart in a self-contained component frame.
 
@@ -771,19 +784,49 @@ function(data, root, reduced, d3) {
   function render(angle) {
     var arcs = pieGen.startAngle(angle).endAngle(angle + 2 * Math.PI)(parts);
     paths.data(arcs).attr('d', arc);
-    lines.data(arcs).attr('points', function(d){
+    // Label placement with collision handling: each label is one block
+    // (the name line with its dollars line 15px under it, ~30px tall in
+    // all). Blocks on the same side are sorted by height and pushed apart
+    // to a minimum vertical separation, then kept inside the frame — so
+    // two labels can never print over each other (the small Stock and
+    // Overtime slices sit side by side and their labels used to touch).
+    // A block's leader line ends at the block's resolved height, so the
+    // line still points at its own label after the push.
+    var MIN_GAP = 32, YLO = -(H / 2) + 34, YHI = (H / 2) - 40;
+    var items = arcs.map(function(d){
       var p = posOf(d);
-      return p.p1[0] + ',' + p.p1[1] + ' ' + p.p2[0] + ',' + p.p2[1] + ' ' + p.p3[0] + ',' + p.p3[1];
+      return { d: d, p1: p.p1, p2: p.p2, x: p.p3[0], y: p.p3[1], side: p.side };
+    });
+    [1, -1].forEach(function(side){
+      var col = items.filter(function(it){ return it.side === side; });
+      col.sort(function(a, b){ return a.y - b.y; });
+      for (var i = 1; i < col.length; i++) {
+        if (col[i].y < col[i - 1].y + MIN_GAP) col[i].y = col[i - 1].y + MIN_GAP;
+      }
+      for (var j = col.length - 1; j >= 0; j--) {
+        var cap = YHI - (col.length - 1 - j) * MIN_GAP;
+        if (col[j].y > cap) col[j].y = cap;
+        if (col[j].y < YLO) col[j].y = YLO;
+      }
+      col.sort(function(a, b){ return a.y - b.y; });
+      for (var k = 1; k < col.length; k++) {
+        if (col[k].y < col[k - 1].y + MIN_GAP) col[k].y = col[k - 1].y + MIN_GAP;
+      }
+    });
+    var byArc = new Map(items.map(function(it){ return [it.d, it]; }));
+    lines.data(arcs).attr('points', function(d){
+      var it = byArc.get(d);
+      return it.p1[0] + ',' + it.p1[1] + ' ' + it.p2[0] + ',' + it.p2[1] + ' ' + it.x + ',' + it.y;
     });
     nameT.data(arcs)
-      .attr('x', function(d){ var p = posOf(d); return p.p3[0] + p.side * 5; })
-      .attr('y', function(d){ return posOf(d).p3[1] - 1; })
-      .attr('text-anchor', function(d){ return posOf(d).side > 0 ? 'start' : 'end'; })
+      .attr('x', function(d){ var it = byArc.get(d); return it.x + it.side * 5; })
+      .attr('y', function(d){ return byArc.get(d).y - 1; })
+      .attr('text-anchor', function(d){ return byArc.get(d).side > 0 ? 'start' : 'end'; })
       .text(function(d){ return d.data.label; });
     dlT.data(arcs)
-      .attr('x', function(d){ var p = posOf(d); return p.p3[0] + p.side * 5; })
-      .attr('y', function(d){ return posOf(d).p3[1] + 14; })
-      .attr('text-anchor', function(d){ return posOf(d).side > 0 ? 'start' : 'end'; })
+      .attr('x', function(d){ var it = byArc.get(d); return it.x + it.side * 5; })
+      .attr('y', function(d){ return byArc.get(d).y + 14; })
+      .attr('text-anchor', function(d){ return byArc.get(d).side > 0 ? 'start' : 'end'; })
       .text(function(d){ return fmtMoney(d.data.value); });
   }
   render(0.5);
@@ -1706,10 +1749,12 @@ def page_money():
     st.write(f"On top of every $1 of pay and benefits, this demo assumes the company pays another 32 cents in benefits, payroll taxes, and other employer costs (that extra-cost rate is called the load factor, and 1.32 is a made-up demo figure). True total cost: **{fmt(M['total_labor_cost'])}**, on base pay of {fmt(M['total_base'])}. "
              f"Pay handed over in cash (base pay + bonuses + overtime): {fmt(float(df.total_cash.sum()))}. Pay that is not cash today: the stock awards, worth {fmt(float(df.equity_grant_value.sum()/4))} for each year of the 4 years they are earned over. "
              f"Costs that cannot easily come down: base pay is {float(df.base_salary.sum()/df.total_cash.sum()*100):.0f}% of all cash pay — the rest (bonuses and overtime) can go up or down with the year.")
-    _cost_parts = cost_parts()
-    _dough_colors = ["#14497e", "#2563eb", "#6b95c3", "#11a393", "#8394a5"]
-    _dough_data = {"parts": [{"label": _lbl, "value": int(round(_v)), "color": _dough_colors[_i]}
-                             for _i, (_lbl, _v) in enumerate(_cost_parts)],
+    _cost_by_name = cost_parts_by_name()
+    _dough_colors = {"Base pay": "#14497e", "Bonuses": "#2563eb", "Overtime": "#6b95c3",
+                     "Stock awards — one year's worth": "#11a393",
+                     "Benefits, payroll taxes and other employer costs": "#8394a5"}
+    _dough_data = {"parts": [{"label": _lbl, "value": int(round(_v)), "color": _dough_colors[_lbl]}
+                             for _lbl, _v in _cost_by_name.items()],
                    "total": fmt(M["total_labor_cost"]),
                    "aria": ("Doughnut chart of the true total people cost, " + fmt(M["total_labor_cost"]) + ", split into base pay, bonuses, "
                             "overtime, one year's worth of stock awards, and benefits, payroll taxes and other employer costs. "
@@ -1774,13 +1819,23 @@ def page_ask():
     for _msg in st.session_state.get("chat_history", []):
         with st.chat_message(_msg["role"]):
             st.markdown(_msg["text"])
-    _ci1, _ci2 = st.columns([5, 1])
-    with _ci1:
-        st.text_input("Your question", key="chat_q", label_visibility="collapsed",
-                      placeholder="Ask about the numbers \u2014 e.g. 'What does the fix cost as a share of payroll?'",
-                      on_change=_chat_submit)
-    with _ci2:
-        st.button("Ask", key="chat_ask_btn", on_click=_chat_submit, use_container_width=True)
+    # One submission path only: the question and the Ask button live in a
+    # single form, so pressing Enter and clicking Ask are the SAME submit
+    # and the exchange is appended exactly once, here in the main run.
+    # (Before, the box's on_change and the button's on_click both fired
+    # for one submission and the question landed in the history twice.)
+    with st.form("chat_form", clear_on_submit=True):
+        _ci1, _ci2 = st.columns([5, 1])
+        with _ci1:
+            _typed_q = st.text_input("Your question", label_visibility="collapsed",
+                                     placeholder="Ask about the numbers \u2014 e.g. 'What does the fix cost as a share of payroll?'")
+        with _ci2:
+            _sent_q = st.form_submit_button("Ask", use_container_width=True)
+    if _sent_q and _typed_q.strip():
+        _hist = st.session_state.setdefault("chat_history", [])
+        _hist.append({"role": "user", "text": _typed_q.strip()})
+        _hist.append({"role": "assistant", "text": _chat_answer(_typed_q.strip())})
+        st.rerun()
     st.caption("Names are made up for this demo, like everything else about Northbridge.")
     def _emp_label(eid):
         r=df[df.employee_id==eid].iloc[0]
