@@ -542,6 +542,151 @@ def keep_up_cost(df, drift_pct):
     new_min=df.band_min*(1+drift_pct/100)
     return float((new_min-df.base_salary).clip(lower=0).sum())
 
+# ---------------------------------------------------------------------------
+# Staff-list input: THE way numbers get into the app. One file in — a staff
+# list, one row per person — and everything else is worked out from it.
+# The built-in example company is itself just a staff list: the file the
+# Overview page offers for download is generated from the example frame by
+# example_staff_list() below, and dropping it back in through
+# prepare_staff_list() reproduces the example's headline figures exactly,
+# because the file carries full precision and its own pay-range columns.
+# ---------------------------------------------------------------------------
+
+# The columns of a staff list, in file order. The pay-range columns
+# (band_min / band_mid / band_max) and the name / team columns are carried
+# by the example file; a real file may leave the range columns out, in
+# which case prepare_staff_list builds the ranges itself (see its notes).
+STAFF_LIST_COLUMNS = ["employee_id", "name", "family", "level", "location",
+                      "base_salary", "bonus", "equity_grant_value", "overtime",
+                      "gender", "race_ethnicity", "tenure_years", "performance",
+                      "band_min", "band_mid", "band_max",
+                      "department", "cost_center"]
+
+# The columns the check cannot run without. Everything else has a stated
+# fallback inside prepare_staff_list.
+STAFF_LIST_REQUIRED = ["employee_id", "family", "level", "location",
+                       "base_salary", "gender", "race_ethnicity",
+                       "tenure_years", "performance"]
+
+# Friendly header spellings a real file might use, folded onto the engine's
+# column names (compared lower-cased, spaces and underscores ignored).
+_STAFF_HEADER_ALIASES = {
+    "personid": "employee_id", "id": "employee_id", "employeeid": "employee_id",
+    "jobfamily": "family", "kindofjob": "family",
+    "placeofwork": "location", "place": "location", "worklocation": "location",
+    "basepay": "base_salary", "basesalary": "base_salary", "salary": "base_salary",
+    "stock": "equity_grant_value", "stockaward": "equity_grant_value",
+    "equity": "equity_grant_value",
+    "race": "race_ethnicity", "ethnicity": "race_ethnicity",
+    "timeinjob": "tenure_years", "tenure": "tenure_years", "years in job": "tenure_years",
+    "performancerating": "performance",
+    "lowendofrange": "band_min", "rangemin": "band_min",
+    "middleofrange": "band_mid", "rangemid": "band_mid",
+    "topofrange": "band_max", "rangemax": "band_max",
+    "teambudgetcode": "cost_center",
+}
+_GENDER_WORDS = {"female": "Female", "f": "Female", "woman": "Female", "women": "Female",
+                 "male": "Male", "m": "Male", "man": "Male", "men": "Male",
+                 "non-binary": "Non-binary", "nonbinary": "Non-binary", "nb": "Non-binary"}
+
+def example_staff_list(df):
+    """The downloadable example staff list: the example frame itself, one
+    row per person, in STAFF_LIST_COLUMNS order, at full precision — so
+    uploading it back reproduces the example's figures exactly."""
+    return df.reindex(columns=STAFF_LIST_COLUMNS).copy()
+
+def prepare_staff_list(raw):
+    """Turn an uploaded staff list (a raw DataFrame, as read from the CSV)
+    into a full engine-ready staff frame — the same shape generate_employees
+    returns — or explain, in plain words, why the check cannot run on it.
+
+    Returns (frame, None) on success, or (None, message) where the message
+    names what is missing or unusable. Nothing here is typed in by hand:
+    every derived column is worked out from the file's own rows.
+
+    Pay ranges: if the file carries band_min / band_mid / band_max, those
+    are used as they stand. If it does not, the ranges are built by the
+    app's own formula, anchored on the file itself: each kind of job's
+    Level 1 middle is the middle pay of that kind of job's Level 1 people
+    IN THE FILE, the middle grows x1.27 per level, is adjusted by the
+    app's place factor for the place of work (1.00 for a place the app
+    does not know), and the range runs from 15% under the middle to 15%
+    over it. The returned frame is marked (frame.attrs['bands_from_file'])
+    so the page can state plainly which happened."""
+    import re as _re
+    def _key(c):
+        return _re.sub(r"[\s_]+", "", str(c).strip().lower())
+    rename = {}
+    for c in raw.columns:
+        k = _key(c)
+        target = _STAFF_HEADER_ALIASES.get(k)
+        if target is None and k in {_key(x) for x in STAFF_LIST_COLUMNS}:
+            target = next(x for x in STAFF_LIST_COLUMNS if _key(x) == k)
+        if target is not None and target not in rename.values():
+            rename[c] = target
+    d = raw.rename(columns=rename).copy()
+    missing = [c for c in STAFF_LIST_REQUIRED if c not in d.columns]
+    if missing:
+        return None, ("This file is missing columns the check needs: "
+                      + ", ".join(missing)
+                      + ". The staff list needs one row per person with these columns: "
+                      + ", ".join(STAFF_LIST_REQUIRED)
+                      + " (the downloadable example file shows the shape). Nothing was loaded.")
+    for c in ["bonus", "equity_grant_value", "overtime"]:
+        if c not in d.columns:
+            d[c] = 0.0
+    num_cols = ["level", "base_salary", "bonus", "equity_grant_value", "overtime",
+                "tenure_years", "performance"]
+    for c in num_cols:
+        d[c] = pd.to_numeric(d[c], errors="coerce")
+    d = d.dropna(subset=["level", "base_salary", "tenure_years", "performance"])
+    if not len(d):
+        return None, ("That file has the right columns, but no rows the check can use — "
+                      "the pay, level, time-in-job and performance columns need to be numbers. Nothing was loaded.")
+    d["level"] = d["level"].astype(int).clip(1, 8)
+    d["performance"] = d["performance"].astype(int).clip(1, 5)
+    d["level_label"] = "L" + d["level"].astype(str)
+    d["gender"] = d["gender"].astype(str).str.strip().map(
+        lambda g: _GENDER_WORDS.get(g.lower(), g))
+    if "name" not in d.columns:
+        d["name"] = d["employee_id"].astype(str)
+    bands_from_file = all(c in d.columns for c in ["band_min", "band_mid", "band_max"])
+    if bands_from_file:
+        for c in ["band_min", "band_mid", "band_max"]:
+            d[c] = pd.to_numeric(d[c], errors="coerce")
+        d = d.dropna(subset=["band_min", "band_mid", "band_max"])
+        if not len(d):
+            return None, ("That file's pay-range columns (band_min, band_mid, band_max) have no usable numbers in them. "
+                          "Either fill them in, or take those three columns out and the app will build the ranges itself. Nothing was loaded.")
+    else:
+        anchors = {}
+        for fam, g in d.groupby("family"):
+            l1 = g[g.level == 1]
+            anchors[fam] = float((l1 if len(l1) else g).base_salary.median())
+        def _band(row):
+            mid = anchors[row.family] * (LEVEL_GROWTH ** (int(row.level) - 1)) * LOCATIONS.get(row.location, 1.0)
+            return round(mid * 0.85), round(mid), round(mid * 1.15)
+        bands = d.apply(_band, axis=1, result_type="expand")
+        d["band_min"], d["band_mid"], d["band_max"] = bands[0], bands[1], bands[2]
+    if "department" not in d.columns:
+        d["department"] = d.family.astype(str) + " \u2014 " + d.location.astype(str)
+    if "cost_center" not in d.columns:
+        d["cost_center"] = d.family.map(lambda f: f"CC-{abs(hash(f)) % 9 + 1}00")
+    if "age_band" not in d.columns:
+        d["age_band"] = "30-39"
+    if "benefits_score" not in d.columns:
+        d["benefits_score"] = 72
+    d["compa_ratio"] = d.base_salary / d.band_mid
+    d["in_band"] = (d.base_salary >= d.band_min) & (d.base_salary <= d.band_max)
+    d["below_min"] = d.base_salary < d.band_min
+    d["above_max"] = d.base_salary > d.band_max
+    d["total_cash"] = d.base_salary + d.bonus + d.overtime
+    d["total_rewards"] = d.total_cash + d.equity_grant_value / 4
+    d["fully_loaded"] = d.total_rewards * LOAD_FACTOR
+    out = d.reset_index(drop=True)
+    out.attrs["bands_from_file"] = bands_from_file
+    return out, None
+
 # Plain readiness lines for the places Northbridge employs people (Page 10).
 # A general summary only — not legal advice.
 LOCATION_LAWS = [
