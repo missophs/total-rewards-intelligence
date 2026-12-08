@@ -424,7 +424,19 @@ def _chat_answer(question):
     """Answer one typed question from the app's numbers only. Returns the
     honest fallback — never an invented figure — when no intent matches."""
     import re as _re
-    q = " " + question.lower().strip() + " "
+    # Normalise the question before matching: lower case, punctuation
+    # turned into spaces, runs of spaces collapsed, and "pay range" /
+    # "pay band" folded onto "range" / "band" — so "below their pay
+    # range", "below their range" and "below the range" are the same
+    # words to the matcher, however the question was phrased. Every
+    # intent phrase below is normalised with this same function before
+    # it is tested, so phrases and questions always meet in the middle.
+    def _norm(text):
+        t = _re.sub(r"[^a-z0-9%]+", " ", text.lower())
+        t = " " + " ".join(t.split()) + " "
+        return (t.replace(" pay ranges ", " ranges ").replace(" pay range ", " range ")
+                 .replace(" pay bands ", " bands ").replace(" pay band ", " band "))
+    q = _norm(question)
     C = _chat_figures()
     tri = C["triage_sorted"]
     action_word = {"Adjust": "Fix the pay", "Justify": "Write down the reason", "Explained": "Explained"}
@@ -560,7 +572,10 @@ def _chat_answer(question):
                 "pay on its own. What it cannot do: it holds no real market salary data (the market figures here are made up for the demo), it cannot give legal advice, and "
                 "it cannot give personal tax advice. Numbers used: none — this answer describes the system itself, from the Overview page.")
 
-    intents = [
+    # Specific topic intents. These are the only rules allowed to answer
+    # first: each one names a subject, so a match here means the question
+    # is about that subject, whatever else it also says.
+    specific_intents = [
         ("women_race", ["women by race", "women of colour", "women of color", "black women", "women split by race", "women in each race", "women by background"], ans_women_race),
         ("fix_pct", ["share of payroll", "% of payroll", "percent of payroll", "percentage of payroll", "share of all pay", "of all pay", "of payroll"], ans_fix_pct),
         ("flagged", ["flag", "worst group", "worst gap", "worst flagged", "biggest gap", "largest gap", "groups that need", "need a look", "need action"], ans_flagged),
@@ -575,23 +590,40 @@ def _chat_answer(question):
         ("split", ["where does the money go", "where the money goes", "split of the cost", "cost split", "breakdown of the cost", "made up of", "parts of the cost"], ans_split),
         ("total_cost", ["fully loaded", "total cost", "labor cost", "labour cost", "people cost", "cost of all pay"], ans_total_cost),
         ("fix_cost", ["cost to fix", "cost of the fix", "cost of fixing", "fix cost", "how much to fix", "how much does it cost to fix", "what does the fix cost", "fixing cost"], ans_fix_cost),
-        ("below", ["below band", "below range", "below the low end", "falls below", "fall below", "below their range", "outside their range", "inside their range", "within range", "in range"], ans_below),
+        ("below", ["below band", "below their band", "below range", "below the range", "below their range", "below their pay range", "below the low end", "low end of their range", "falls below", "fall below", "under their range", "under the range", "under the low end", "under range", "paid below", "underpaid", "below minimum", "below the minimum", "outside their range", "inside their range", "within range", "in range"], ans_below),
         ("promotion", ["promot", "senior jobs", "senior roles", "who leads"], ans_promo),
         ("overtime", ["overtime"], ans_overtime),
         ("equity_gap", ["stock gap", "stock award gap", "equity gap", "stock awards for senior", "senior stock"], ans_equity),
         ("compression", ["compression", "caught up", "new starters", "long-serving", "long serving"], ans_compression),
         ("law", ["law", "legal", "european", "joint pay review", "transparency directive"], ans_law),
         ("fixlist", ["fix list", "download", "payroll file", "person by person"], ans_fixlist),
-        ("headcount", ["how many people", "how many employees", "how many staff", "headcount"], ans_headcount),
-        ("ai", ["how does the ai", "how is ai", "what ai", "artificial intelligence", "how does the system work", "can the system", "cannot do", "can't do", "limits of", "machine learning"], ans_ai),
-        ("race", ["race", "racial", "ethnic", "background", "black staff", "hispanic", "latino", "asian", "multiracial"], ans_race),
+        ("ai", ["how does the ai", "how is ai", "what ai", "artificial intelligence", "how does the system work", "cannot do", "can't do", "limits of", "machine learning"], ans_ai),
+        ("race", ["race", "racial", "ethnic", "by background", "black staff", "hispanic", "latino", "asian", "multiracial"], ans_race),
         ("gap", ["pay gap", "the gap", "gender gap", "gap left", "leftover", "explained"], ans_gap),
     ]
-    best_name, best_score, best_fn = None, 0, None
-    for name, phrases, fn in intents:
-        score = sum(1 for p in phrases if p in q)
-        if score > best_score:
-            best_name, best_score, best_fn = name, score, fn
+    # Generic intents, tried ONLY when no specific topic matched. "How
+    # many people…" is the opening of many specific questions ("How many
+    # people are below their pay range?", "How many people are on the
+    # fix list?"), so the bare headcount rule must never shadow a topic
+    # rule — it answers only a question that is about nothing else.
+    # The same trap was audited in the specific list: the bare words
+    # "background" (race) and "can the system" (ai) were dropped for
+    # the same reason — each could fire on questions about other topics.
+    generic_intents = [
+        ("headcount", ["how many people", "how many employees", "how many staff", "headcount"], ans_headcount),
+    ]
+
+    def _pick(intent_list):
+        best_name, best_score, best_fn = None, 0, None
+        for name, phrases, fn in intent_list:
+            score = sum(1 for p in phrases if _norm(p) in q)
+            if score > best_score:
+                best_name, best_score, best_fn = name, score, fn
+        return best_name, best_score, best_fn
+
+    best_name, best_score, best_fn = _pick(specific_intents)
+    if best_fn is None:
+        best_name, best_score, best_fn = _pick(generic_intents)
     # A question that names race is answered by the race check, even when it
     # also uses gap words — unless it is specifically about women by race or
     # about the flagged race groups, which the race answer covers too.
