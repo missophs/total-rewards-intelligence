@@ -3,7 +3,9 @@ Built for Melissa Weiss's demo portfolio. All data is synthetic.
 AI runs locally/deterministically (sklearn/numpy/pandas) — no paid APIs, no LLM keys.
 AI recommends; a human always approves. AI never changes anyone's pay.
 """
+import json
 import numpy as np, pandas as pd, streamlit as st
+import streamlit.components.v1 as components
 from datetime import datetime
 from data_engine import (build_architecture, generate_employees, compute_metrics,
                          band_for, leveler_suggest, clean_title, FAMILIES, LOCATIONS, LOAD_FACTOR,
@@ -35,6 +37,157 @@ def back_to_top():
     to the #top anchor placed above the page tabs at the very top of the app."""
     st.markdown('<p style="text-align:right; margin-top:1.5rem;"><a href="#top" target="_self" '
                 'style="font-weight:600;">&#11014; Back to the top</a></p>', unsafe_allow_html=True)
+
+def career_ladder_3d(fam):
+    """Page 2's 3D career ladder: one rising step per level for the selected
+    job family, each step's height proportional to that step's band middle pay
+    read from the same architecture table the page displays (arch.band_mid,
+    Remote US reference bands). Level 5's two steps, 5A and 5B, stand side by
+    side at the same height in an accent colour because they share one band.
+    three.js runs in a self-contained component; if WebGL or the CDN is
+    unavailable the reader gets a plain-words fallback, never a black box."""
+    _order = ["1", "2", "3", "4", "5A", "5B", "6", "7", "8"]
+    _rows = arch[arch.family == fam].set_index("step")
+    steps = [{"label": f"L{s}", "pay": fmt(_rows.loc[s, "band_mid"]),
+              "mid": float(_rows.loc[s, "band_mid"])} for s in _order]
+    html = r"""
+<div id="ladder3d" style="width:100%;height:450px;position:relative;"></div>
+<div id="ladder3d-fallback" style="display:none;padding:14px 6px;font-family:sans-serif;color:#333;line-height:1.5;">
+  The 3D picture of the career ladder could not load on this device. In words: the levels rise
+  step by step from Level 1 to Level 8, and the height of each step is the middle pay for that
+  level. Level 5 has two steps — 5A Director and 5B Senior Director — and they stand at the same
+  height because they share one pay range. The table just below shows every step's pay range in numbers.
+</div>
+<script>
+  window.__ladder3dTimer = setTimeout(function () {
+    if (!window.__ladder3dOK) {
+      var f = document.getElementById('ladder3d-fallback'); if (f) f.style.display = 'block';
+      var c = document.getElementById('ladder3d'); if (c) c.style.display = 'none';
+    }
+  }, 7000);
+</script>
+<script type="importmap">
+{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
+</script>
+<script type="module">
+import * as THREE from 'three';
+
+function showFallback() {
+  var f = document.getElementById('ladder3d-fallback'); if (f) f.style.display = 'block';
+  var c = document.getElementById('ladder3d'); if (c) c.style.display = 'none';
+}
+
+try { init(); } catch (e) { showFallback(); }
+
+function makeLabel(step) {
+  var cv = document.createElement('canvas'); cv.width = 512; cv.height = 256;
+  var g = cv.getContext('2d');
+  g.fillStyle = 'rgba(255,255,255,0.94)';
+  g.strokeStyle = '#9db8d2'; g.lineWidth = 6;
+  g.beginPath(); g.roundRect(10, 30, 492, 196, 28); g.fill(); g.stroke();
+  g.fillStyle = '#12395e'; g.textAlign = 'center';
+  g.font = 'bold 92px Arial, sans-serif';
+  g.fillText(step.label, 256, 128);
+  g.font = '64px Arial, sans-serif';
+  g.fillText(step.pay, 256, 202);
+  var tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  var mat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0 });
+  var spr = new THREE.Sprite(mat);
+  spr.scale.set(2.3, 1.15, 1);
+  return spr;
+}
+
+function init() {
+  var steps = __DATA__;
+  var container = document.getElementById('ladder3d');
+  var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  var renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setSize(container.clientWidth, 450);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  container.appendChild(renderer.domElement);
+
+  var scene = new THREE.Scene();
+  var camera = new THREE.PerspectiveCamera(38, container.clientWidth / 450, 0.1, 100);
+  camera.position.set(6.8, 5.4, 9.6);
+  camera.lookAt(0, 1.8, 0);
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x33475e, 0.95));
+  var key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(5, 10, 6); scene.add(key);
+  var fill = new THREE.DirectionalLight(0xbfd9ff, 0.5); fill.position.set(-6, 4, -4); scene.add(fill);
+
+  var group = new THREE.Group();
+  group.rotation.y = -0.55;
+  scene.add(group);
+
+  var ground = new THREE.Mesh(
+    new THREE.PlaneGeometry(15, 7),
+    new THREE.MeshStandardMaterial({ color: 0xdfe9f4, roughness: 1 }));
+  ground.rotation.x = -Math.PI / 2;
+  group.add(ground);
+
+  var maxMid = Math.max.apply(null, steps.map(function (s) { return s.mid; }));
+  var TOP = 4.3, SPACING = 1.14, W = 0.94, D = 1.5;
+  var light = new THREE.Color(0x8fc1ee), dark = new THREE.Color(0x14497e), pair = new THREE.Color(0x14b8a6);
+  var geo = new THREE.BoxGeometry(W, 1, D);
+  geo.translate(0, 0.5, 0);
+  var boxes = [];
+  steps.forEach(function (step, i) {
+    var isPair = (step.label === 'L5A' || step.label === 'L5B');
+    var col = isPair ? pair : light.clone().lerp(dark, steps.length > 1 ? i / (steps.length - 1) : 0);
+    var mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: col, roughness: 0.55, metalness: 0.05 }));
+    var x = (i - (steps.length - 1) / 2) * SPACING;
+    mesh.position.set(x, 0, 0);
+    mesh.scale.y = 0.001;
+    group.add(mesh);
+    var spr = makeLabel(step);
+    spr.position.set(x, (step.mid / maxMid) * TOP + 0.78, 0);
+    group.add(spr);
+    boxes.push({ mesh: mesh, spr: spr, target: (step.mid / maxMid) * TOP, delay: i * 0.13 });
+  });
+
+  function setGrow(t) {
+    boxes.forEach(function (b) {
+      var p = Math.min(Math.max((t - b.delay) / 0.9, 0), 1);
+      var e = 1 - Math.pow(1 - p, 3);
+      b.mesh.scale.y = Math.max(b.target * e, 0.001);
+      b.spr.material.opacity = e;
+    });
+  }
+
+  function onResize() {
+    var w = container.clientWidth;
+    if (!w) return;
+    camera.aspect = w / 450;
+    camera.updateProjectionMatrix();
+    renderer.setSize(w, 450);
+    if (reduced) renderer.render(scene, camera);
+  }
+  window.addEventListener('resize', onResize);
+
+  if (reduced) {
+    setGrow(99);
+    renderer.render(scene, camera);
+    window.__ladder3dOK = true;
+    return;
+  }
+  var clock = new THREE.Clock();
+  var elapsed = 0;
+  function tick() {
+    var dt = Math.min(clock.getDelta(), 0.05);
+    elapsed += dt;
+    setGrow(elapsed);
+    group.rotation.y += dt * 0.12;
+    renderer.render(scene, camera);
+    window.__ladder3dOK = true;
+    requestAnimationFrame(tick);
+  }
+  tick();
+}
+</script>
+"""
+    components.html(html.replace("__DATA__", json.dumps(steps)), height=460)
 
 def stat_card(col, label, value, sub=""):
     """A headline number card: every number sits whole on one line — it is
@@ -206,6 +359,11 @@ with tabs[1]:
         for _crit in row.readiness_checklist.split("; "):
             st.markdown(f"- {_crit}")
         st.write(f"**Ways to build those skills and close the gap:** {row.development_actions}")
+    st.markdown("#### The career ladder in 3D")
+    career_ladder_3d(fam)
+    st.caption("Each step is one level, and the height of a step is the middle pay for that level in this kind of job. "
+               "Level 5 has two steps next to each other — 5A Director and 5B Senior Director — and they stand at the same height, "
+               "because they share one pay range. The steps rise into place, then the ladder turns slowly so you can see it from every side.")
     st.markdown(f"#### Job titles in {fam}")
     st.write("Every step in this department, with the years of experience that usually go with it and the pay range for the step. These ranges use one standard place (Remote US) so the steps can be compared fairly; a real person's own range uses the place where they work.")
     _step_order_tbl = {s: i for i, s in enumerate(_steps)}
