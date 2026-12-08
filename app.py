@@ -38,6 +38,58 @@ def back_to_top():
     st.markdown('<p style="text-align:right; margin-top:1.5rem;"><a href="#top" target="_self" '
                 'style="font-weight:600;">&#11014; Back to the top</a></p>', unsafe_allow_html=True)
 
+def chartjs_chart(frame_id, config, height=360, js_replacements=None):
+    """Render one Chart.js chart in a self-contained component frame.
+
+    The chart is always an added picture: the same figures are already in a
+    table or in the words beside it. If Chart.js cannot load, a watchdog hides
+    this frame so the page never shows a broken blank chart. The shared
+    defaults keep every chart in the app's layered-blue palette, with readable
+    type and restrained ticks. Animation is switched off for readers who ask
+    their device to reduce motion.
+    """
+    config_json = json.dumps(config)
+    for token, js in (js_replacements or {}).items():
+        config_json = config_json.replace(json.dumps(token), js)
+    html = r"""
+<div id="__ID__-wrap" style="position:relative;width:100%;height:__HEIGHT__px;">
+  <canvas id="__ID__" aria-label="Chart"></canvas>
+</div>
+<script>
+  window['__ID__Watchdog'] = setTimeout(function () {
+    if (!window['__ID__OK']) {
+      var wrap = document.getElementById('__ID__-wrap');
+      if (wrap) wrap.style.display = 'none';
+    }
+  }, 7000);
+</script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
+<script>
+(function () {
+  try {
+    if (!window.Chart) throw new Error('Chart.js did not load');
+    Chart.defaults.font.family = 'Arial, sans-serif';
+    Chart.defaults.font.size = 13;
+    Chart.defaults.color = '#33475e';
+    Chart.defaults.borderColor = 'rgba(51, 71, 94, 0.16)';
+    var reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+    var config = __CONFIG__;
+    config.options = config.options || {};
+    config.options.responsive = true;
+    config.options.maintainAspectRatio = false;
+    config.options.animation = reduced ? false : (config.options.animation || {duration: 700});
+    new Chart(document.getElementById('__ID__'), config);
+    window['__ID__OK'] = true;
+  } catch (e) {
+    var wrap = document.getElementById('__ID__-wrap');
+    if (wrap) wrap.style.display = 'none';
+  }
+})();
+</script>
+"""
+    components.html(html.replace("__ID__", frame_id).replace("__HEIGHT__", str(height)).replace("__CONFIG__", config_json),
+                    height=height + 10)
+
 def career_ladder_3d(fam):
     """Page 2's 3D career ladder: one rising step per level for the selected
     job family, each step's height proportional to that step's band middle pay
@@ -80,21 +132,21 @@ function showFallback() {
 try { init(); } catch (e) { showFallback(); }
 
 function makeLabel(step) {
-  var cv = document.createElement('canvas'); cv.width = 512; cv.height = 256;
+  var cv = document.createElement('canvas'); cv.width = 768; cv.height = 384;
   var g = cv.getContext('2d');
   g.fillStyle = 'rgba(255,255,255,0.94)';
-  g.strokeStyle = '#9db8d2'; g.lineWidth = 6;
-  g.beginPath(); g.roundRect(10, 30, 492, 196, 28); g.fill(); g.stroke();
+  g.strokeStyle = '#9db8d2'; g.lineWidth = 9;
+  g.beginPath(); g.roundRect(15, 45, 738, 294, 42); g.fill(); g.stroke();
   g.fillStyle = '#12395e'; g.textAlign = 'center';
-  g.font = 'bold 92px Arial, sans-serif';
-  g.fillText(step.label, 256, 128);
-  g.font = '64px Arial, sans-serif';
-  g.fillText(step.pay, 256, 202);
+  g.font = 'bold 138px Arial, sans-serif';
+  g.fillText(step.label, 384, 192);
+  g.font = '96px Arial, sans-serif';
+  g.fillText(step.pay, 384, 303);
   var tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
   var mat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0 });
   var spr = new THREE.Sprite(mat);
-  spr.scale.set(2.3, 1.15, 1);
+  spr.scale.set(3.9, 1.95, 1);
   return spr;
 }
 
@@ -109,26 +161,27 @@ function init() {
   container.appendChild(renderer.domElement);
 
   var scene = new THREE.Scene();
-  var camera = new THREE.PerspectiveCamera(38, container.clientWidth / 450, 0.1, 100);
-  camera.position.set(6.8, 5.4, 9.6);
-  camera.lookAt(0, 1.8, 0);
+  var camera = new THREE.PerspectiveCamera(40, container.clientWidth / 450, 0.1, 100);
+  camera.position.set(6.0, 6.3, 10.2);
+  camera.lookAt(0, 1.9, 0);
 
   scene.add(new THREE.HemisphereLight(0xffffff, 0x33475e, 0.95));
   var key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(5, 10, 6); scene.add(key);
   var fill = new THREE.DirectionalLight(0xbfd9ff, 0.5); fill.position.set(-6, 4, -4); scene.add(fill);
 
+  var START_ANGLE = -0.38;
   var group = new THREE.Group();
-  group.rotation.y = -0.55;
+  group.rotation.y = START_ANGLE;
   scene.add(group);
 
   var ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(15, 7),
+    new THREE.PlaneGeometry(17, 8),
     new THREE.MeshStandardMaterial({ color: 0xdfe9f4, roughness: 1 }));
   ground.rotation.x = -Math.PI / 2;
   group.add(ground);
 
   var maxMid = Math.max.apply(null, steps.map(function (s) { return s.mid; }));
-  var TOP = 4.3, SPACING = 1.14, W = 0.94, D = 1.5;
+  var TOP = 4.3, SPACING = 1.30, W = 0.94, D = 1.5;
   var light = new THREE.Color(0x8fc1ee), dark = new THREE.Color(0x14497e), pair = new THREE.Color(0x14b8a6);
   var geo = new THREE.BoxGeometry(W, 1, D);
   geo.translate(0, 0.5, 0);
@@ -142,7 +195,7 @@ function init() {
     mesh.scale.y = 0.001;
     group.add(mesh);
     var spr = makeLabel(step);
-    spr.position.set(x, (step.mid / maxMid) * TOP + 0.78, 0);
+    spr.position.set(x, (step.mid / maxMid) * TOP + 1.12, 0);
     group.add(spr);
     boxes.push({ mesh: mesh, spr: spr, target: (step.mid / maxMid) * TOP, delay: i * 0.13 });
   });
@@ -172,13 +225,12 @@ function init() {
     window.__ladder3dOK = true;
     return;
   }
-  var clock = new THREE.Clock();
-  var elapsed = 0;
+  var startTime = performance.now();
+  var ROTATION_SPEED = 0.12;
   function tick() {
-    var dt = Math.min(clock.getDelta(), 0.05);
-    elapsed += dt;
-    setGrow(elapsed);
-    group.rotation.y += dt * 0.12;
+    var elapsedSeconds = (performance.now() - startTime) / 1000;
+    setGrow(elapsedSeconds);
+    group.rotation.y = START_ANGLE + elapsedSeconds * ROTATION_SPEED;
     renderer.render(scene, camera);
     window.__ladder3dOK = true;
     requestAnimationFrame(tick);
@@ -244,6 +296,45 @@ with tabs[0]:
              f"The pay gap left after accounting for job differences is {M['adjusted_gap_pct']:.1f}%. "
              f"The cost to fix the pay gap is {fmt(M['cost_to_fix'])} ({M['cost_pct_payroll']:.2f}% of all pay). "
              f"{M['pct_in_band']:.1f}% of people are paid inside their pay range.")
+    st.markdown("#### The gap in one picture")
+    _gap_start = float(f"{M['raw_gap_pct']:.1f}")
+    _gap_explained = float(f"{M['explained_pct']:.1f}")
+    _gap_left = float(f"{M['adjusted_gap_pct']:.1f}")
+    _gap_chart_config = {
+        "type": "bar",
+        "data": {
+            "labels": ["Starting gap", "After fair reasons"],
+            "datasets": [
+                {"label": "Starting gap", "data": [_gap_start, None],
+                 "backgroundColor": "#2563eb", "borderColor": "#14497e", "borderWidth": 1},
+                {"label": "Explained by fair reasons", "data": [None, _gap_explained],
+                 "backgroundColor": "#7fb0e6", "borderColor": "#2563eb", "borderWidth": 1},
+                {"label": "Left over", "data": [None, _gap_left],
+                 "backgroundColor": "#e67e22", "borderColor": "#b95f0e", "borderWidth": 1},
+            ],
+        },
+        "options": {
+            "plugins": {
+                "legend": {"position": "bottom"},
+                "tooltip": {"callbacks": {"label": "__GAP_TOOLTIP__"}},
+            },
+            "scales": {
+                "x": {"stacked": True, "ticks": {"maxTicksLimit": 2}},
+                "y": {"stacked": True, "beginAtZero": True, "max": 14,
+                      "ticks": {"maxTicksLimit": 5, "callback": "__PERCENT_TICK__"}},
+            },
+        },
+    }
+    chartjs_chart("gapChart", _gap_chart_config, height=320, js_replacements={
+        "__GAP_TOOLTIP__": """function(context) {
+          var value = context.parsed.y.toFixed(1) + '%';
+          if (context.dataset.label === 'Starting gap') return 'The starting gap is ' + value + ' before fair reasons are taken into account.';
+          if (context.dataset.label === 'Explained by fair reasons') return 'Fair reasons explain ' + value + ' of the starting gap.';
+          return 'A gap of ' + value + ' is left over after fair reasons, so this is the part that needs action.';
+        }""",
+        "__PERCENT_TICK__": "function(value) { return value + '%'; }",
+    })
+    st.caption("The orange part is the gap left after fair reasons — the part that needs action. The same figures are in the words below.")
     st.caption("“Total cost” means the fully-loaded cost — pay plus benefits plus the taxes and other costs the company pays on top of pay.")
     st.write(f"**What we found:** If you just compare men's middle pay with women's middle pay (the starting gap, with nothing accounted for), the gap is {M['raw_gap_pct']:.1f}%. "
              f"'Middle pay' means: line up all the men's pay from lowest to highest — the pay in the exact middle for men is {fmt(M['median_base_male'])}. Line up all the women's pay the same way — the pay in the exact middle for women is {fmt(M['median_base_female'])}. We use the middle, not the average, because a few very high earners pull an average up. "
@@ -421,6 +512,47 @@ with tabs[2]:
     tri_show=M["triage"].rename(columns={"family":"Kind of job","level":"Level","n_female":"Women in the group","n_male":"Men in the group","gap_pct":"Pay gap (%)","tenure_diff":"Difference in years in the job (men minus women)","action":"What to do"})
     st.dataframe(tri_show, use_container_width=True)
     st.write(f"Groups needing a look: **{len(M['triage'])}** · Groups where the action is 'Fix the pay': **{int((M['triage'].action=='Adjust').sum()) if len(M['triage']) else 0}**")
+    _flag_chart = M["triage"].copy()
+    _flag_chart["display_action"] = _flag_chart.action.map(
+        {"Adjust": "Fix the pay", "Justify": "Write down the reason", "Explained": "Explained"})
+    _flag_chart = _flag_chart.sort_values("gap_pct", ascending=False)
+    _flag_colors = {"Fix the pay": "#e67e22", "Write down the reason": "#f2b544", "Explained": "#7d93ad"}
+    _flag_config = {
+        "type": "bar",
+        "data": {
+            "labels": [f"{r.family} — Level {int(r.level)}" for r in _flag_chart.itertuples()],
+            "datasets": [{
+                "label": "Pay gap (%)",
+                "data": [float(x) for x in _flag_chart.gap_pct],
+                "actionLabels": list(_flag_chart.display_action),
+                "backgroundColor": [_flag_colors[x] for x in _flag_chart.display_action],
+                "borderColor": "#33475e", "borderWidth": 0.5,
+            }],
+        },
+        "options": {
+            "indexAxis": "y",
+            "plugins": {
+                "legend": {"display": False},
+                "tooltip": {"callbacks": {"label": "__FLAG_TOOLTIP__"}},
+            },
+            "scales": {
+                "x": {"beginAtZero": True, "ticks": {"maxTicksLimit": 6, "callback": "__PERCENT_TICK__"}},
+                "y": {"ticks": {"maxTicksLimit": 20}},
+            },
+        },
+    }
+    st.markdown("#### The flagged groups in one picture")
+    chartjs_chart("genderFlagChart", _flag_config, height=620, js_replacements={
+        "__FLAG_TOOLTIP__": """function(context) {
+          var action = context.dataset.actionLabels[context.dataIndex];
+          var meaning = action === 'Fix the pay' ? 'The pay should be raised to close this gap.' :
+            action === 'Write down the reason' ? 'A fair reason may exist, but it must be written down and checked.' :
+            'A fair reason we can already see explains this gap.';
+          return context.label + ': the pay gap is ' + context.parsed.x.toFixed(1) + '%. Label: ' + action + '. ' + meaning;
+        }""",
+        "__PERCENT_TICK__": "function(value) { return value + '%'; }",
+    })
+    st.caption("Orange means fix the pay, amber means write down the reason, and blue-grey means explained. The table above has the same groups and figures.")
     budget=st.slider("Money set aside to fix pay (the fix-pay budget)",0,int(M["cost_to_fix"]*1.5)+1000,int(M["cost_to_fix"]),step=5000)
     st.write(f"Fixing everything costs **{fmt(M['cost_to_fix'])}** ({fmt(M['cost_below_min'])} to bring people up to the low end of their range + {fmt(M['cost_adjust_groups'])} to fix the 'Fix the pay' groups). Your budget of {fmt(budget)} covers **{min(100, budget/M['cost_to_fix']*100 if M['cost_to_fix'] else 100):.0f}%** of the full fix. The order we spend in: people below the low end of their range first (that is the biggest legal and fairness risk), then the 'Fix the pay' groups.")
     _fix_csv = FIXLIST.rename(columns={"name":"Name","employee_id":"Employee ID","family":"Kind of job","level":"Level",
@@ -448,6 +580,40 @@ with tabs[2]:
         st.write(f"**Groups that need a look — the same 5% flag, job by job:** in {len(RACE['flagged'])} kinds of job at a single level, a group's middle pay sits 5% or more below White staff in that same job and level. These groups are small (the rule used: at least {RACE['min_cell']} people on each side), so treat each one as a prompt to look at the people in it — not as proof on its own.")
         _rf_show = RACE["flagged"].rename(columns={"family":"Kind of job","level":"Level","group":"Group","n_group":"People in the group","n_white":"White staff in the same job and level","gap_pct":"Pay gap (%)"})
         st.dataframe(_rf_show, use_container_width=True, hide_index=True)
+        _race_flag_chart = RACE["flagged"].sort_values("gap_pct", ascending=False)
+        _race_flag_config = {
+            "type": "bar",
+            "data": {
+                "labels": [f"{r.family} — Level {int(r.level)} — {r.group}" for r in _race_flag_chart.itertuples()],
+                "datasets": [{
+                    "label": "Pay gap (%)",
+                    "data": [float(x) for x in _race_flag_chart.gap_pct],
+                    "actionLabels": ["Needs a look"] * len(_race_flag_chart),
+                    "backgroundColor": "#e67e22",
+                    "borderColor": "#b95f0e", "borderWidth": 0.5,
+                }],
+            },
+            "options": {
+                "indexAxis": "y",
+                "plugins": {
+                    "legend": {"display": False},
+                    "tooltip": {"callbacks": {"label": "__RACE_FLAG_TOOLTIP__"}},
+                },
+                "scales": {
+                    "x": {"beginAtZero": True, "ticks": {"maxTicksLimit": 6, "callback": "__PERCENT_TICK__"}},
+                    "y": {"ticks": {"maxTicksLimit": 7}},
+                },
+            },
+        }
+        st.markdown("#### The flagged race groups in one picture")
+        chartjs_chart("raceFlagChart", _race_flag_config, height=300, js_replacements={
+            "__RACE_FLAG_TOOLTIP__": """function(context) {
+              return context.label + ': the pay gap is ' + context.parsed.x.toFixed(1) +
+                '%. Label: needs a look. Look at the people in this small group before drawing a conclusion.';
+            }""",
+            "__PERCENT_TICK__": "function(value) { return value + '%'; }",
+        })
+        st.caption("The table above has the same groups and figures; this picture only makes the order easier to see.")
     else:
         st.write("**Groups that need a look:** no kind of job at any level has a group whose middle pay sits 5% or more below White staff in that same job and level, where both sides have at least 8 people.")
     st.write("**One closer look — women, split by race.** The leftover gap for each group of women, compared with White men, after the same fair reasons are held equal:")
@@ -640,6 +806,40 @@ with tabs[5]:
     st.write("**Where the fix money goes, by kind of job:**")
     st.dataframe(pd.DataFrame({"Kind of job":_fam_alloc.family, "Fix money":_fam_alloc.planned_raise.map(fmt)}),
                  use_container_width=True, hide_index=True)
+    _family_palette = ["#14497e", "#2563eb", "#3f83c8", "#14b8a6", "#7fb0e6", "#8fc1ee",
+                       "#5b7ea6", "#2f6f9f", "#6fa8dc", "#9db8d2"]
+    _family_money = [round(float(x), 2) for x in _fam_alloc.planned_raise]
+    _family_config = {
+        "type": "bar",
+        "data": {
+            "labels": list(_fam_alloc.family),
+            "datasets": [{
+                "label": "Fix money",
+                "data": _family_money,
+                "backgroundColor": [_family_palette[i % len(_family_palette)] for i in range(len(_family_money))],
+                "borderColor": "#14497e", "borderWidth": 0.5,
+            }],
+        },
+        "options": {
+            "plugins": {
+                "legend": {"display": False},
+                "tooltip": {"callbacks": {"label": "__FAMILY_TOOLTIP__"}},
+            },
+            "scales": {
+                "x": {"ticks": {"maxTicksLimit": 10}},
+                "y": {"beginAtZero": True, "ticks": {"maxTicksLimit": 6, "callback": "__MONEY_TICK__"}},
+            },
+        },
+    }
+    st.markdown("#### The fix money by kind of job, in one picture")
+    chartjs_chart("familyMoneyChart", _family_config, height=360, js_replacements={
+        "__FAMILY_TOOLTIP__": """function(context) {
+          return context.label + ' gets $' + Number(context.parsed.y).toLocaleString('en-US') +
+            ' of planned fix money from this budget.';
+        }""",
+        "__MONEY_TICK__": "function(value) { return '$' + Number(value).toLocaleString('en-US'); }",
+    })
+    st.caption("The table above has the same money by kind of job; this picture only makes the split easier to compare.")
     _alloc_csv = _alloc.rename(columns={"name":"Name","employee_id":"Employee ID","family":"Kind of job","level":"Level",
                                         "current_pay":"Current pay","planned_raise":"Planned raise"})
     _alloc_csv["New pay"] = _alloc_csv["Current pay"] + _alloc_csv["Planned raise"]
@@ -724,6 +924,43 @@ with tabs[7]:
     st.write(f"On top of every $1 of pay and benefits, this demo assumes the company pays another 32 cents in benefits, payroll taxes, and other employer costs (that extra-cost rate is called the load factor, and 1.32 is a made-up demo figure). True total cost: **{fmt(M['total_labor_cost'])}**, on base pay of {fmt(M['total_base'])}. "
              f"Pay handed over in cash (base pay + bonuses + overtime): {fmt(float(df.total_cash.sum()))}. Pay that is not cash today: the stock awards, worth {fmt(float(df.equity_grant_value.sum()/4))} for each year of the 4 years they are earned over. "
              f"Costs that cannot easily come down: base pay is {float(df.base_salary.sum()/df.total_cash.sum()*100):.0f}% of all cash pay — the rest (bonuses and overtime) can go up or down with the year.")
+    _cost_parts = [
+        ("Base pay", float(df.base_salary.sum())),
+        ("Bonuses", float(df.bonus.sum())),
+        ("Overtime", float(df.overtime.sum())),
+        ("Stock awards — one year's worth", float(round(df.equity_grant_value.sum() / 4))),
+    ]
+    _cost_parts.append((
+        "Benefits, payroll taxes and other employer costs",
+        float(round(M["total_labor_cost"]) - sum(value for _, value in _cost_parts)),
+    ))
+    _cost_config = {
+        "type": "doughnut",
+        "data": {
+            "labels": [label for label, _ in _cost_parts],
+            "datasets": [{
+                "label": "People cost",
+                "data": [int(value) for _, value in _cost_parts],
+                "backgroundColor": ["#14497e", "#2563eb", "#7fb0e6", "#14b8a6", "#8a9cae"],
+                "borderColor": "#ffffff", "borderWidth": 2,
+            }],
+        },
+        "options": {
+            "cutout": "58%",
+            "plugins": {
+                "legend": {"position": "bottom", "labels": {"boxWidth": 14}},
+                "tooltip": {"callbacks": {"label": "__COST_TOOLTIP__"}},
+            },
+        },
+    }
+    st.markdown("#### Where the money goes, in one picture")
+    chartjs_chart("costSplitChart", _cost_config, height=380, js_replacements={
+        "__COST_TOOLTIP__": """function(context) {
+          return context.label + ' is $' + Number(context.parsed).toLocaleString('en-US') +
+            ' of the $363,075,173 true total cost.';
+        }""",
+    })
+    st.caption("The five parts add up to the true total cost in the words above: base pay, bonuses, overtime, one year's worth of stock awards, and the employer costs added on top.")
     bud=df.groupby("cost_center").fully_loaded.sum().reset_index().rename(columns={"fully_loaded":"forecast"})
     bud["budget"]=bud.forecast*np.linspace(0.94,1.06,len(bud))
     _budget_file = st.file_uploader("Load your real budget file (a CSV with two columns: cost center, budget)", type=["csv"], key="budget_upload")
