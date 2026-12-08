@@ -136,17 +136,17 @@ function makeLabel(step) {
   var g = cv.getContext('2d');
   g.fillStyle = 'rgba(255,255,255,0.94)';
   g.strokeStyle = '#9db8d2'; g.lineWidth = 9;
-  g.beginPath(); g.roundRect(15, 45, 738, 294, 42); g.fill(); g.stroke();
+  g.beginPath(); g.roundRect(60, 58, 648, 268, 40); g.fill(); g.stroke();
   g.fillStyle = '#12395e'; g.textAlign = 'center';
-  g.font = 'bold 138px Arial, sans-serif';
-  g.fillText(step.label, 384, 192);
-  g.font = '96px Arial, sans-serif';
-  g.fillText(step.pay, 384, 303);
+  g.font = 'bold 118px Arial, sans-serif';
+  g.fillText(step.label, 384, 180);
+  g.font = '80px Arial, sans-serif';
+  g.fillText(step.pay, 384, 282);
   var tex = new THREE.CanvasTexture(cv);
   tex.colorSpace = THREE.SRGBColorSpace;
   var mat = new THREE.SpriteMaterial({ map: tex, transparent: true, opacity: 0 });
   var spr = new THREE.Sprite(mat);
-  spr.scale.set(3.9, 1.95, 1);
+  spr.scale.set(2.5, 1.25, 1);
   return spr;
 }
 
@@ -162,26 +162,42 @@ function init() {
 
   var scene = new THREE.Scene();
   var camera = new THREE.PerspectiveCamera(40, container.clientWidth / 450, 0.1, 100);
-  camera.position.set(6.0, 6.3, 10.2);
-  camera.lookAt(0, 1.9, 0);
+  // The camera sits on the centre axis (no sideways offset of its own), so the
+  // group's sway angle below is the whole story: the staircase's long axis
+  // stays between 51 and 90 degrees away from pointing at the camera.
+  var CAM_TARGET = new THREE.Vector3(0, 2.4, 0);
+  var CAM_DIR = new THREE.Vector3(0, 5.2, 14.6).normalize();
+  var CAM_DIST = 15.5;
+  function placeCamera() {
+    // On narrow frames, pull back so the full width of the ladder stays in view.
+    var pull = Math.max(1, 1.62 / Math.max(camera.aspect, 0.8));
+    camera.position.copy(CAM_TARGET).addScaledVector(CAM_DIR, CAM_DIST * pull);
+    camera.lookAt(CAM_TARGET);
+  }
+  placeCamera();
 
   scene.add(new THREE.HemisphereLight(0xffffff, 0x33475e, 0.95));
   var key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(5, 10, 6); scene.add(key);
   var fill = new THREE.DirectionalLight(0xbfd9ff, 0.5); fill.position.set(-6, 4, -4); scene.add(fill);
 
-  var START_ANGLE = -0.38;
+  // Gentle sway, never a full turn: the group rocks around a frontal
+  // three-quarter angle (FRONT_ANGLE) by at most SWAY_AMPLITUDE radians, so
+  // the steps and labels stay readable at every point of the cycle.
+  var FRONT_ANGLE = -0.30;
+  var SWAY_AMPLITUDE = 0.38;
+  var SWAY_SPEED = 0.25;
   var group = new THREE.Group();
-  group.rotation.y = START_ANGLE;
+  group.rotation.y = FRONT_ANGLE;
   scene.add(group);
 
   var ground = new THREE.Mesh(
-    new THREE.PlaneGeometry(17, 8),
+    new THREE.PlaneGeometry(20, 9),
     new THREE.MeshStandardMaterial({ color: 0xdfe9f4, roughness: 1 }));
   ground.rotation.x = -Math.PI / 2;
   group.add(ground);
 
   var maxMid = Math.max.apply(null, steps.map(function (s) { return s.mid; }));
-  var TOP = 4.3, SPACING = 1.30, W = 0.94, D = 1.5;
+  var TOP = 4.3, SPACING = 1.75, W = 1.2, D = 1.5;
   var light = new THREE.Color(0x8fc1ee), dark = new THREE.Color(0x14497e), pair = new THREE.Color(0x14b8a6);
   var geo = new THREE.BoxGeometry(W, 1, D);
   geo.translate(0, 0.5, 0);
@@ -195,7 +211,10 @@ function init() {
     mesh.scale.y = 0.001;
     group.add(mesh);
     var spr = makeLabel(step);
-    spr.position.set(x, (step.mid / maxMid) * TOP + 1.12, 0);
+    // 5B's label rides a little higher than 5A's: the pair share one step
+    // height, so the stagger keeps their two labels from sitting as one block.
+    var lift = (step.label === 'L5B') ? 0.45 : 0;
+    spr.position.set(x, (step.mid / maxMid) * TOP + 1.05 + lift, 0);
     group.add(spr);
     boxes.push({ mesh: mesh, spr: spr, target: (step.mid / maxMid) * TOP, delay: i * 0.13 });
   });
@@ -214,6 +233,7 @@ function init() {
     if (!w) return;
     camera.aspect = w / 450;
     camera.updateProjectionMatrix();
+    placeCamera();
     renderer.setSize(w, 450);
     if (reduced) renderer.render(scene, camera);
   }
@@ -221,16 +241,26 @@ function init() {
 
   if (reduced) {
     setGrow(99);
+    group.rotation.y = FRONT_ANGLE;
     renderer.render(scene, camera);
     window.__ladder3dOK = true;
     return;
   }
   var startTime = performance.now();
-  var ROTATION_SPEED = 0.12;
+  var lastTime = startTime;
+  var growTime = 0;
   function tick() {
-    var elapsedSeconds = (performance.now() - startTime) / 1000;
-    setGrow(elapsedSeconds);
-    group.rotation.y = START_ANGLE + elapsedSeconds * ROTATION_SPEED;
+    var now = performance.now();
+    var elapsedSeconds = (now - startTime) / 1000;
+    // Clamp the frame delta so a backgrounded tab cannot make the rise-in jump.
+    var dt = Math.min((now - lastTime) / 1000, 0.05);
+    lastTime = now;
+    growTime += dt;
+    setGrow(growTime);
+    // The angle comes from wall-clock time, so throttling can slow the frame
+    // rate but never stall the sway; and the sway is bounded — it rocks
+    // around FRONT_ANGLE and never turns edge-on.
+    group.rotation.y = FRONT_ANGLE + Math.sin(elapsedSeconds * SWAY_SPEED) * SWAY_AMPLITUDE;
     renderer.render(scene, camera);
     window.__ladder3dOK = true;
     requestAnimationFrame(tick);
