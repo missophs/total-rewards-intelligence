@@ -3,6 +3,7 @@ Built for Melissa Weiss's demo portfolio. All data is synthetic.
 AI runs locally/deterministically (sklearn/numpy/pandas) — no paid APIs, no LLM keys.
 The system flags and drafts; a human always approves. AI never changes anyone's pay.
 """
+import hashlib
 import json
 import numpy as np, pandas as pd, streamlit as st
 import streamlit.components.v1 as components
@@ -195,6 +196,18 @@ if st.session_state.get("dataset") == "upload" and "upload_bundle" in st.session
     RACE, RACEPOP, FIXLIST = _bundle["race"], _bundle["racepop"], _bundle["fixlist"]
     DATA_SOURCE_NAME = _bundle["name"]
 
+def _file_identity(up):
+    """One dropped file's identity: its name, its size and a hash of its
+    bytes. The same file dropped twice is the same file; a different
+    file that happens to share the name (or even the size) is a
+    different one. This identity is what 'a new upload' means in every
+    activation check below."""
+    try:
+        _digest = hashlib.md5(up.getvalue()).hexdigest()
+    except Exception:
+        _digest = ""
+    return (up.name, up.size, _digest)
+
 def _load_staff_file(up):
     """Load one dropped staff list and make it the app's working dataset.
     The file is read, prepared by the engine (which names any missing
@@ -202,10 +215,11 @@ def _load_staff_file(up):
     working is computed from its rows once and kept in the session —
     from then on, every page reads the file's numbers. A file the check
     cannot run on changes nothing: the app stays on the built-in example
-    and the message says why. Each distinct file is processed once: the
-    (name, size) pair is remembered, so ordinary reruns — and the
-    'Back to the built-in example' button — never silently reload it."""
-    st.session_state["_upload_seen"] = (up.name, up.size)
+    and the message says why. Each distinct file is processed once: its
+    identity is remembered, so ordinary reruns — and the 'Back to the
+    built-in example' button — never silently reload it."""
+    _ident = _file_identity(up)
+    st.session_state["_upload_seen"] = _ident
     try:
         raw = pd.read_csv(up)
     except Exception:
@@ -229,6 +243,10 @@ def _load_staff_file(up):
         return
     st.session_state["upload_bundle"] = bundle
     st.session_state["dataset"] = "upload"
+    st.session_state["active_upload_id"] = _ident
+    # A file has just been activated, so any earlier 'went back to the
+    # example' deactivation is spent — it named a previous file.
+    st.session_state.pop("deactivated_upload_id", None)
     st.session_state.pop("upload_error", None)
     # Continuous monitoring bookkeeping: the panel's 'What changed' block
     # compares this file with the dataset the visitor was looking at
@@ -245,17 +263,33 @@ def _load_staff_file(up):
 
 def _activate_upload():
     """The staff-list upload box's on-change: the moment a file lands,
-    the whole app switches to it (see _load_staff_file)."""
+    the whole app switches to it (see _load_staff_file) — with one
+    exception. After 'Back to the built-in example', the deactivated
+    file is still sitting in the box; if this change is only that same
+    file being re-registered by the widget, it must not take over
+    again — the example stays in charge."""
     up = st.session_state.get("staff_upload")
-    if up is not None:
-        _load_staff_file(up)
+    if up is None:
+        return
+    if _file_identity(up) == st.session_state.get("deactivated_upload_id"):
+        return
+    _load_staff_file(up)
 
 def _back_to_example():
     """The banner button: restore the built-in example as the working
-    dataset. The uploaded bundle stays in the session, so dropping the
-    same file in again brings it straight back. As on upload, the chat
-    and the offer-check record start fresh — they were built from the
-    file's numbers, not the example's."""
+    dataset — authoritatively, for the whole app and across reruns.
+    The deactivated file's identity is remembered: it stays listed in
+    the upload box, but neither activation path (the widget's on-change
+    nor the page-driven check in the input section) may bring it back
+    while it sits there. A genuinely different file still activates the
+    moment it lands, and so does this same file once the box has been
+    emptied and it is dropped in again. The uploaded bundle stays in
+    the session. As on upload, the chat and the offer-check record
+    start fresh — they were built from the file's numbers, not the
+    example's."""
+    _deact = st.session_state.get("active_upload_id") or st.session_state.get("_upload_seen")
+    if _deact is not None:
+        st.session_state["deactivated_upload_id"] = _deact
     st.session_state["dataset"] = "example"
     st.session_state["chat_history"] = []
     st.session_state["offer_checks"] = []
@@ -1745,13 +1779,27 @@ def _put_your_numbers_in():
     # on-change, so a dropped file takes over on the very run it lands:
     # a file this session has not processed yet is loaded here, and the
     # page reruns once so the banner, this panel and every figure come
-    # back showing the file's numbers.
+    # back showing the file's numbers. Two files are NOT activated here:
+    # the one already processed (its identity is _upload_seen), and the
+    # one the visitor deactivated with 'Back to the built-in example' —
+    # that file may still be sitting in the box, and the example stays
+    # in charge until a genuinely different file lands, or the box is
+    # emptied and a file is dropped in again.
     _up_now = st.session_state.get("staff_upload")
-    if _up_now is not None and st.session_state.get("_upload_seen") != (_up_now.name, _up_now.size):
+    _ident_now = _file_identity(_up_now) if _up_now is not None else None
+    if _up_now is None:
+        # The box is empty: forget the deactivated file, so dropping
+        # that same file back in counts as the fresh upload it is.
+        st.session_state.pop("deactivated_upload_id", None)
+    elif (_ident_now != st.session_state.get("_upload_seen")
+            and _ident_now != st.session_state.get("deactivated_upload_id")):
         _load_staff_file(_up_now)
         st.rerun()
     if st.session_state.get("upload_error"):
         st.error(st.session_state["upload_error"])
+    if (not DATA_SOURCE_NAME and _ident_now is not None
+            and _ident_now == st.session_state.get("deactivated_upload_id")):
+        st.caption("The file still sitting in the box above is not the one on screen — the app is showing the built-in example. To work from a file again, drop in a different one, or take that file out of the box and drop it back in.")
     if DATA_SOURCE_NAME:
         _your_numbers_panel()
 
