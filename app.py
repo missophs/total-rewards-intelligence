@@ -69,10 +69,6 @@ st.markdown("""
     background:#ffffff; border:1px solid var(--nb-line); border-radius:8px;
     padding:4px 14px 8px 14px; margin:10px 0;
   }
-  /* The #top anchor the Next button scrolls to: the scroll margin leaves
-     room for the app header, so the page title lands fully visible
-     instead of partly cut at the top. */
-  #top{ scroll-margin-top:110px; height:2px; }
   /* The flagged-groups colour key, shown above the chart it belongs to. */
   .flag-key{ display:flex; flex-wrap:wrap; gap:0.5rem 1.2rem; margin:6px 0 2px 0; }
   .flag-key .sw{
@@ -123,6 +119,25 @@ POOL_SHARES = 2_000_000   # shares set aside for employee stock awards (Money Vi
 LEAVE_SHARE = 0.20        # assumed share of compression-risk staff who would leave within a year (Overview page)
 REPLACE_SHARE = 0.50      # assumed cost of replacing someone who leaves: 50% of their yearly pay (Overview page)
 DO_NOTHING_COST = M["compression_risk_n"] * LEAVE_SHARE * M["compression_mean_base"] * REPLACE_SHARE
+
+def raise_split(pct=3.0):
+    """The raise pot at a budget of pct% of all base pay, shared out in the
+    app's set order — computed in this ONE place and used by every page and
+    answer that quotes the pot or what is left of it (the Yearly Pay Raises
+    page's hero and its budget slider, the Money View 'Paying for the fix'
+    block, and the chat's raise-budget answer).
+
+    The pot is rounded to whole dollars FIRST, and the must-fix money then
+    comes out of that rounded pot. Working the remainder out from the
+    unrounded pot instead put two pages $1 apart: $4,787,662 left on the
+    Yearly Pay Raises page against $4,787,663 on the Money View page.
+
+    Returns (pot, used_below_range, used_fix_groups, left_for_raises)."""
+    pool = round(M["total_base"] * pct / 100)
+    used1 = min(pool, M["cost_below_min"])
+    used2 = min(max(pool - used1, 0), M["cost_adjust_groups"])
+    left = max(pool - used1 - used2, 0)
+    return pool, used1, used2, left
 
 PAGE_LABELS = ["1. Overview", "2. How This System Works & the Rules", "3. Jobs, Levels & Career Paths",
                "4. Fair Pay & Open Pay Ranges", "5. Check a Job Offer", "6. Compare Pay & Look Ahead",
@@ -270,9 +285,7 @@ def _chat_figures():
     c["best_cc"] = var.idxmin(); c["best_var"] = float(var.min())
     # The yearly raise budget at its standard 3% setting, and its after picture,
     # worked out exactly as the Yearly Pay Raises page does at that budget.
-    pool = M["total_base"] * 0.03
-    used1 = min(pool, M["cost_below_min"]); used2 = min(max(pool - used1, 0), M["cost_adjust_groups"])
-    left = max(pool - used1 - used2, 0)
+    pool, used1, used2, left = raise_split(3.0)
     below_s, adjust_s = fix_components(df, M)
     s1 = (used1 / M["cost_below_min"]) if M["cost_below_min"] else 0.0
     s2 = (used2 / M["cost_adjust_groups"]) if M["cost_adjust_groups"] else 0.0
@@ -1128,7 +1141,6 @@ def exec_brief():
     stat_card(cols[2], "Pay gap left after fair reasons:", f"{M['adjusted_gap_pct']:.1f}%")
     stat_card(cols[3], "Cost to fix the pay gap:", fmt(M["cost_to_fix"]), f"({M['cost_pct_payroll']:.2f}% of all pay)")
 
-st.markdown('<div id="top"></div>', unsafe_allow_html=True)
 st.title("Pay Equity & Compensation Intelligence")
 
 
@@ -1648,9 +1660,7 @@ def page_compare():
     nav_buttons("6. Compare Pay & Look Ahead")
 
 def page_merit():
-    _pool3 = M["total_base"] * 0.03
-    _u1d = min(_pool3, M["cost_below_min"]); _u2d = min(max(_pool3 - _u1d, 0), M["cost_adjust_groups"])
-    _l3d = max(_pool3 - _u1d - _u2d, 0)
+    _pool3, _u1d, _u2d, _l3d = raise_split(3.0)
     _bs3, _as3 = fix_components(df, M)
     _pl3 = (_bs3.reindex(df.employee_id).fillna(0).values * ((_u1d / M["cost_below_min"]) if M["cost_below_min"] else 0.0)
             + _as3.reindex(df.employee_id).fillna(0).values * ((_u2d / M["cost_adjust_groups"]) if M["cost_adjust_groups"] else 0.0))
@@ -1671,8 +1681,8 @@ def page_merit():
          "6. **Show the 'after' picture.** The planned raises are added to everyone's pay on paper and the whole fairness check is run again, so the page can say what the leftover pay gap becomes if this budget is approved.\n"
         )
     pct=st.slider("Raise budget (% of all base pay)",0.0,6.0,3.0,0.25)
-    pool=M["total_base"]*pct/100; need1=M["cost_below_min"]; need2=M["cost_adjust_groups"]
-    used1=min(pool,need1); used2=min(max(pool-used1,0),need2); left=max(pool-used1-used2,0)
+    need1=M["cost_below_min"]; need2=M["cost_adjust_groups"]
+    pool, used1, used2, left = raise_split(pct)
     st.write(f"Money in the pot (the merit budget — all the raise money for the year, shared out in the order above): **{fmt(pool)}**. Bringing everyone up to the low end of their range gets {fmt(used1)} of the {fmt(need1)} it needs; the 'Fix the pay' groups get {fmt(used2)} of the {fmt(need2)} they need; **{fmt(left)}** is left for raises for strong work. Fix-it money still missing after this pot: {fmt(max(need1-used1,0)+max(need2-used2,0))}.")
     _split_config = {
         "type": "bar",
@@ -1896,13 +1906,13 @@ def page_money():
     d3_component("costDoughnut", _dough_data, DOUGHNUT_JS, height=430, aria_label=_dough_data["aria"])
     st.caption("The five parts add up to the true total cost in the words above: base pay, bonuses, overtime, one year's worth of stock awards, and the employer costs added on top. The ring turns slowly; the labels stay upright so they can always be read.")
     st.markdown("#### Paying for the fix")
-    _raise_pot3 = round(M["total_base"] * 0.03)
+    _raise_pot3, _raise_used1, _raise_used2, _raise_left3 = raise_split(3.0)
     st.write(f"Fixing the pay problems costs **{fmt(M['cost_to_fix'])}**, and Northbridge has **not** set a separate pot of money aside for it. There are three ways it could be paid for — pick one and see what it does:")
     _fund_choice = st.radio("How the fix gets paid for",
                             ["Take it from next year's raise money", "Set it aside as its own pot", "Not funded yet"],
                             key="fund_choice")
     if _fund_choice == "Take it from next year's raise money":
-        st.write(f"Next year's raise money, at the standard 3% of base pay, is **{fmt(_raise_pot3)}**. Paying the {fmt(M['cost_to_fix'])} fix out of it leaves **{fmt(_raise_pot3 - M['cost_to_fix'])}** for everyone's raises — the fix gets done this year, and the year's raises get smaller.")
+        st.write(f"Next year's raise money, at the standard 3% of base pay, is **{fmt(_raise_pot3)}**. Paying the {fmt(M['cost_to_fix'])} fix out of it leaves **{fmt(_raise_left3)}** for everyone's raises — the fix gets done this year, and the year's raises get smaller.")
     elif _fund_choice == "Set it aside as its own pot":
         st.write(f"The fix is paid on top of everything else: total people cost rises from {fmt(M['total_labor_cost'])} to **{fmt(M['total_labor_cost'] + M['cost_to_fix'])}**, and the raise money is untouched.")
     else:
@@ -2042,8 +2052,9 @@ def page_system():
 # ---------------------------------------------------------------------------
 # Page-by-page navigation: one page at a time. The radio above the page is
 # bound to st.session_state; the Next button at the foot of every page sets
-# the same state (and asks for a scroll back to the #top anchor), so the app
-# reads as a flow, page by page, instead of ten tabs at once.
+# the same state, and the scroll back to the very top is forced where the
+# page change is detected (see SCROLL_TOP_JS below), so the app reads as
+# a flow, page by page, instead of ten tabs at once.
 # ---------------------------------------------------------------------------
 PAGES = [("1. Overview", page_overview),
          ("2. How This System Works & the Rules", page_system),
@@ -2055,39 +2066,83 @@ PAGES = [("1. Overview", page_overview),
          ("8. Leader What-If Planner", page_leader),
          ("9. Money View for Finance", page_money),
          ("10. Ask the Numbers", page_ask)]
-# Scroll-to-top on page change. The old approach (scrollIntoView on the
-# #top anchor + setting location.hash) demonstrably failed in the live
-# app: it glided slowly and landed at the BOTTOM, because the hash change
-# and the browser's focus/scroll handling around the clicked button fight
-# the scroll, and Streamlit's own post-rerun layout can restore the old
-# scroll position after a single scrollTo. This mechanism instead:
-#   * detects the page change by comparing the selector's value with the
-#     page rendered last run (works for the pills AND the Previous/Next
-#     buttons, which set the same state);
-#   * forces scrollTop = 0 with behavior 'instant' on the window AND on
-#     every element Streamlit may use as its scroll container;
-#   * drops focus from the clicked button, so the browser does not scroll
-#     back to it;
-#   * repeats the forcing at a few short intervals, so it wins over any
-#     scroll restoration Streamlit applies after the rerun.
+# Scroll-to-top on page change. Two earlier mechanisms failed live:
+# anchor/hash scrolling glided and landed at the bottom, and a burst of
+# timed scrollTop=0 resets (50/150/300/550/900 ms) still lost the race —
+# it landed at the top only about 1 time in 4, because Streamlit
+# re-renders in waves after a rerun and its scroll/focus restoration can
+# land AFTER the last timed reset, with nothing left to correct it.
+# This mechanism cannot lose that race:
+#   * history.scrollRestoration is set to 'manual', so the browser never
+#     restores the old position on its own;
+#   * focus is dropped from the clicked button, so the browser does not
+#     scroll back to it;
+#   * a persistent reset loop — a MutationObserver on the app DOM plus a
+#     50 ms interval — forces scrollTop = 0 on the window AND on every
+#     element Streamlit may use as its scroll container. The observer
+#     matters: every re-render wave is a DOM mutation, so every wave
+#     triggers an immediate re-force, whenever in the rerun it lands;
+#   * the loop stops only once the top position has held for a full
+#     second with the new page's hero strip present in the DOM — and it
+#     hard-stops at 4 seconds regardless, so it can never fight the
+#     reader for control of a settled page.
 # The global CSS also sets html{scroll-behavior:auto !important}, so no
 # scroll on this page can ever be smoothed into a glide.
 SCROLL_TOP_JS = """<script>
 (function () {
+  var p = window.parent;
+  var doc = p.document;
+  try { p.history.scrollRestoration = 'manual'; } catch (e) {}
+  var sels = ['[data-testid="stAppViewContainer"]', '[data-testid="stMain"]', 'section.main', '.main'];
   function toTop() {
     try {
-      var p = window.parent;
-      p.scrollTo({top: 0, left: 0, behavior: 'instant'});
-      var sels = ['[data-testid="stAppViewContainer"]', 'section.main', '.main', '[data-testid="stMain"]'];
+      p.scrollTo(0, 0);
+      if (doc.documentElement) { doc.documentElement.scrollTop = 0; }
+      if (doc.body) { doc.body.scrollTop = 0; }
       for (var i = 0; i < sels.length; i++) {
-        var els = p.document.querySelectorAll(sels[i]);
+        var els = doc.querySelectorAll(sels[i]);
         for (var j = 0; j < els.length; j++) { els[j].scrollTop = 0; }
       }
-      if (p.document.activeElement && p.document.activeElement.blur) { p.document.activeElement.blur(); }
+      if (doc.activeElement && doc.activeElement.blur) { doc.activeElement.blur(); }
     } catch (e) {}
   }
-  toTop();
-  [50, 150, 300, 550, 900].forEach(function (t) { setTimeout(toTop, t); });
+  function atTop() {
+    if ((p.scrollY || 0) !== 0) { return false; }
+    for (var i = 0; i < sels.length; i++) {
+      var els = doc.querySelectorAll(sels[i]);
+      for (var j = 0; j < els.length; j++) { if (els[j].scrollTop !== 0) { return false; } }
+    }
+    return true;
+  }
+  function heroHere() { return !!doc.querySelector('.hero-strip'); }
+  var start = Date.now();
+  var stableSince = null;
+  var done = false;
+  var observer = null;
+  var timer = null;
+  function stop() {
+    if (done) { return; }
+    done = true;
+    if (observer) { try { observer.disconnect(); } catch (e) {} }
+    if (timer !== null) { clearInterval(timer); }
+  }
+  function tick() {
+    if (done) { return; }
+    toTop();
+    if (atTop() && heroHere()) {
+      if (stableSince === null) { stableSince = Date.now(); }
+      if (Date.now() - stableSince >= 1000) { stop(); return; }
+    } else {
+      stableSince = null;
+    }
+    if (Date.now() - start >= 4000) { stop(); }
+  }
+  try {
+    observer = new MutationObserver(function () { tick(); });
+    observer.observe(doc.documentElement, { childList: true, subtree: true });
+  } catch (e) {}
+  timer = setInterval(tick, 50);
+  tick();
 })();
 </script>"""
 _current_page = st.radio("Go to a page", PAGE_LABELS, key="page_nav", horizontal=True)
