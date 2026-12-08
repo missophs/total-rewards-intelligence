@@ -114,19 +114,48 @@ st.markdown("""
     border-radius:999px; background:var(--nb-blue); color:#ffffff;
     border:2px solid var(--nb-navy); font-size:1.3rem; font-weight:700;
     padding:0.85rem 2.2rem; box-shadow:0 6px 18px rgba(20,73,126,0.42);
+    transition:background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
   }
-  .st-key-askchat_btn_wrap [data-testid="stButton"] button:hover{
-    background:var(--nb-navy); color:#ffffff; border-color:var(--nb-navy);
+  @media (hover: hover) and (pointer: fine){
+    .st-key-askchat_btn_wrap [data-testid="stButton"] button:hover{
+      background:var(--nb-navy); color:#ffffff; border-color:var(--nb-navy);
+      transform:scale(1.02);
+    }
   }
   .st-key-askchat_btn_wrap [data-testid="stButton"] button p{
     font-size:1.3rem; font-weight:700; color:#ffffff;
   }
+  /* The panel is always in the page; a marker inside it carries the
+     open/closed state, so opening and closing are one retargetable CSS
+     transition (transform + opacity only, strong ease-out, origin at the
+     Ask Chat button below it) instead of the panel popping in and out
+     of existence. Exit runs the same way entrance did. */
   .st-key-askchat_panel_wrap{
     position:fixed; right:22px; bottom:106px; z-index:1000000;
     width:min(440px, 94vw); max-height:72vh; overflow-y:auto;
     background:#ffffff; border:1px solid var(--nb-line);
     border-left:6px solid var(--nb-blue); border-radius:12px;
     box-shadow:0 10px 30px rgba(20,40,70,0.28); padding:12px 14px;
+    transform-origin:100% 100%;
+    transition:transform 250ms cubic-bezier(0.23, 1, 0.32, 1),
+               opacity 250ms cubic-bezier(0.23, 1, 0.32, 1),
+               visibility 0s;
+  }
+  .st-key-askchat_panel_wrap:has(.askchat-closed){
+    opacity:0; visibility:hidden; transform:scale(0.95); pointer-events:none;
+    transition:transform 250ms cubic-bezier(0.23, 1, 0.32, 1),
+               opacity 250ms cubic-bezier(0.23, 1, 0.32, 1),
+               visibility 0s linear 250ms;
+  }
+  .askchat-closed, .askchat-open{ height:0; overflow:hidden; }
+  @media (prefers-reduced-motion: reduce){
+    .st-key-askchat_panel_wrap{
+      transition:opacity 200ms ease, visibility 0s;
+    }
+    .st-key-askchat_panel_wrap:has(.askchat-closed){
+      transform:none;
+      transition:opacity 200ms ease, visibility 0s linear 200ms;
+    }
   }
 </style>
 """, unsafe_allow_html=True)
@@ -816,22 +845,28 @@ def render_ask_chat():
     repeat of the last exchange is treated as a re-fire — so each
     exchange is appended exactly once."""
     _open = bool(st.session_state.get("ask_chat_open", False))
-    if _open:
-        with st.container(key="askchat_panel_wrap"):
-            st.markdown("#### Ask about the numbers")
-            st.caption("Type a question in your own words and the system answers from this app's numbers only — the same figures the pages show. If a question cannot be answered from these numbers, the system says so and lists what it can answer. The conversation is kept only for this visit, and it follows you from page to page.")
-            for _msg in st.session_state.get("chat_history", []):
-                with st.chat_message(_msg["role"]):
-                    st.markdown(_msg["text"])
-            with st.form("chat_form", clear_on_submit=True):
-                _ci1, _ci2 = st.columns([5, 1])
-                with _ci1:
-                    _typed_q = st.text_input("Your question", label_visibility="collapsed",
-                                             placeholder="Ask about the numbers \u2014 e.g. 'What does the fix cost as a share of payroll?'")
-                with _ci2:
-                    _sent_q = st.form_submit_button("Ask", use_container_width=True)
-            if _sent_q and _chat_submit_typed(_typed_q):
-                st.rerun()
+    # The panel is rendered on every run, open or closed: a zero-height
+    # marker inside it carries the state (askchat-open / askchat-closed)
+    # and the global CSS transitions the panel between the two — that is
+    # what lets opening AND closing animate as one retargetable
+    # transition instead of the panel vanishing on close.
+    with st.container(key="askchat_panel_wrap"):
+        st.markdown(f'<div class="{"askchat-open" if _open else "askchat-closed"}"></div>',
+                    unsafe_allow_html=True)
+        st.markdown("#### Ask about the numbers")
+        st.caption("Type a question in your own words and the system answers from this app's numbers only — the same figures the pages show. If a question cannot be answered from these numbers, the system says so and lists what it can answer. The conversation is kept only for this visit, and it follows you from page to page.")
+        for _msg in st.session_state.get("chat_history", []):
+            with st.chat_message(_msg["role"]):
+                st.markdown(_msg["text"])
+        with st.form("chat_form", clear_on_submit=True):
+            _ci1, _ci2 = st.columns([5, 1])
+            with _ci1:
+                _typed_q = st.text_input("Your question", label_visibility="collapsed",
+                                         placeholder="Ask about the numbers \u2014 e.g. 'What does the fix cost as a share of payroll?'")
+            with _ci2:
+                _sent_q = st.form_submit_button("Ask", use_container_width=True)
+        if _sent_q and _chat_submit_typed(_typed_q):
+            st.rerun()
     with st.container(key="askchat_btn_wrap"):
         st.button("\u2715 Close" if _open else "Ask Chat", key="ask_chat_toggle",
                   on_click=_toggle_chat)
@@ -877,7 +912,7 @@ def chartjs_chart(frame_id, config, height=360, js_replacements=None, aria_label
     config.options = config.options || {};
     config.options.responsive = true;
     config.options.maintainAspectRatio = false;
-    config.options.animation = reduced ? false : (config.options.animation || {duration: 700});
+    config.options.animation = reduced ? false : (config.options.animation || {duration: 550, easing: 'easeOutQuart'});
     new Chart(document.getElementById('__ID__'), config);
     window['__ID__OK'] = true;
   } catch (e) {
@@ -978,7 +1013,7 @@ function(data, root, reduced, d3) {
         .attr('height', function(s){ return Math.max(y(s.start) - y(s.end), 1); });
   } else {
     bars.attr('y', function(s){ return y(s.start); }).attr('height', 1)
-      .transition().duration(650)
+      .transition().duration(600).ease(d3.easeCubicOut)
       .attr('y', function(s){ return y(s.end); })
       .attr('height', function(s){ return Math.max(y(s.start) - y(s.end), 1); });
   }
@@ -1081,7 +1116,7 @@ function(data, root, reduced, d3) {
       .on('mouseout', function(){ bar.attr('stroke-width', 0.5); });
     if (reduced) { bar.attr('width', Math.max(x(r.gap) - labelW, 1)); }
     else {
-      bar.attr('width', 1).transition().duration(550)
+      bar.attr('width', 1).transition().duration(550).ease(d3.easeCubicOut)
         .attr('width', Math.max(x(r.gap) - labelW, 1));
     }
     var lab = svg.append('text')
@@ -1188,13 +1223,13 @@ function(data, root, reduced, d3) {
         '% against White staff in this view (' + r.n + ' people).';
     });
     allB.attr('fill', function(r){ return r.shown ? (r.gap >= 0 ? '#b1611a' : '#2563eb') : 'url(#toofew)'; });
-    var tB = reduced ? allB : allB.transition().duration(600);
+    var tB = reduced ? allB : allB.transition().duration(600).ease(d3.easeCubicOut);
     tB.attr('x', function(r){ if (!r.shown) return zeroX; return r.gap >= 0 ? zeroX : x(r.gap); })
       .attr('width', function(r){ if (!r.shown) return 26; return Math.max(Math.abs(x(r.gap) - zeroX), 1); });
     var labs = barsG.selectAll('text.rlab').data(rows, function(r){ return r.group; });
     labs.enter().append('text').attr('class', 'rlab').style('font-size', '12.5px');
     var allL = barsG.selectAll('text.rlab');
-    var tL = reduced ? allL : allL.transition().duration(600);
+    var tL = reduced ? allL : allL.transition().duration(600).ease(d3.easeCubicOut);
     tL.attr('x', function(r){
         if (!r.shown) return zeroX + 34;
         return r.gap >= 0 ? x(r.gap) + 8 : x(r.gap) - 8;
@@ -2101,7 +2136,7 @@ def page_fairpay():
     st.write(f"**Pay is more than base salary:** in levels 1–4, overtime adds {M['overtime_pct_male']:.1f}% of base pay for men vs {M['overtime_pct_female']:.1f}% for women. For senior staff (level 6 and above), the middle stock / ownership award is {fmt(M['equity_median_male'])} for men vs {fmt(M['equity_median_female'])} for women — a {M['equity_gap_pct']:.1f}% gap in stock awards.")
     st.markdown("#### Groups flagged by this check — every group where the gap is 5% or more")
     st.caption("The three labels mean: **'Fix the pay'** = the label for a group where the check points to raising pay to close the gap. **'Write down the reason'** = the label where a fair reason may exist, and the reason gets written down and checked. **'Explained'** = the label where a fair reason we can already see explains the gap, such as a big difference in time in the job. The labels are how we sort the groups — they are not orders. The 5% line follows the new European pay-openness rules, which treat a gap of 5% or more in a group as the point where the group gets flagged.")
-    tri_show=M["triage"].rename(columns={"family":"Kind of job","level":"Level","n_female":"Women in the group","n_male":"Men in the group","gap_pct":"Pay gap (%)","tenure_diff":"Difference in years in the job (men minus women)","action":"Label"})
+    tri_show=M["triage"].assign(action=M["triage"].action.map({"Adjust":"Fix the pay","Justify":"Write down the reason","Explained":"Explained"})).rename(columns={"family":"Kind of job","level":"Level","n_female":"Women in the group","n_male":"Men in the group","gap_pct":"Pay gap (%)","tenure_diff":"Difference in years in the job (men minus women)","action":"Label"})
     st.dataframe(tri_show, use_container_width=True)
     st.write(f"Groups flagged: **{len(M['triage'])}** · Groups labelled 'Fix the pay': **{int((M['triage'].action=='Adjust').sum()) if len(M['triage']) else 0}**")
     st.markdown("#### Try it — enter a group and run the check")
