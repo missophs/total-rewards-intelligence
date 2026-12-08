@@ -72,7 +72,7 @@ RESP = {1:"Works on set tasks with close guidance; escalates problems early.",
  8:"Executive level: leads across the whole company; sets direction; answerable for results that affect the whole business."}
 DECISIONS = {1:"Day-to-day task choices; escalates exceptions.",
  2:"Process steps within guidelines; escalates risks.",
- 3:"Approach and tools for own work; recommends changes.",
+ 3:"Approach and tools for own work; puts forward changes.",
  4:"What the project or workstream does first; day-to-day guidance for the few people whose work they lead, and for anyone they manage.",
  5:"Team goals, hiring and performance decisions.",
  6:"Functional plans, budgets and vendor choices.",
