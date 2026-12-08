@@ -266,6 +266,76 @@ def near_flag_groups():
                 rows.append((fam, int(lv), round(float(gap), 1)))
     return sorted(rows, key=lambda r: -r[2])
 
+def gender_flag_cells():
+    """EVERY gender group cell the audit measures — same kind of job, same
+    level, at least 8 women and 8 men (the audit's own minimum-people
+    rule) — each with its pay gap, the label the audit's rule gives it,
+    and its people count, sorted biggest gap first. This is the flagged
+    chart's data scope: not just the cells at or above the 5% flag line,
+    so the chart's flag-line slider can genuinely recount at 4% (where
+    more groups cross the line) as well as at 6%. The cells at or above
+    5% are exactly M['triage'] — same middle-pay comparison, same
+    rounding, same tenure rule for the label — so the standard 5% audit
+    results (20 groups, their labels, the fix cost) do not move; the
+    cells below 5% simply join the data, labelled by the same rule, and
+    sit greyed out at the standard line. Order: the flagged cells come
+    first, in the exact order the audit table sorted by gap has always
+    put them in (so the standard view's bars do not move at all), then
+    the remaining measured cells, biggest gap first."""
+    rows = []
+    for (fam, lv), g in df.groupby(["family", "level"]):
+        f = g[g.gender == "Female"]; ml = g[g.gender == "Male"]
+        if len(f) >= 8 and len(ml) >= 8:
+            gap = (1 - f.base_salary.median() / ml.base_salary.median()) * 100
+            tenure_diff = ml.tenure_years.median() - f.tenure_years.median()
+            action = "Explained" if tenure_diff >= 2.5 else "Justify" if gap < 8 and tenure_diff >= 1 else "Adjust"
+            rows.append(dict(family=fam, level=int(lv), n_female=int(len(f)), n_male=int(len(ml)),
+                             gap_pct=round(float(gap), 1), tenure_diff=round(float(tenure_diff), 1),
+                             action=action))
+    out = pd.DataFrame(rows)
+    flagged = M["triage"].sort_values("gap_pct", ascending=False)
+    flagged_keys = list(zip(flagged.family, flagged.level))
+    keyset = set(flagged_keys)
+    rest = out[[(f, l) not in keyset for f, l in zip(out.family, out.level)]]
+    rest = rest.sort_values("gap_pct", ascending=False, kind="stable")
+    head = out.set_index(["family", "level"]).loc[flagged_keys].reset_index()
+    return pd.concat([head, rest]).reset_index(drop=True)
+
+def race_flag_cells():
+    """EVERY race group cell the race check measures — same kind of job,
+    same level, at least 8 people in the group and at least 8 White staff
+    in that same job and level (the race check's own minimum-people
+    rule) — each with its pay gap against White staff in that job and
+    level and its people count. The flagged
+    race chart's data scope, widened the same way as the gender chart's:
+    the cells at or above 5% are exactly RACE['flagged'], in the order
+    the flagged table sorted by gap has always shown them, then the
+    remaining measured cells biggest gap first — and the cells below 5%
+    join the data so the slider recounts honestly at 4% too."""
+    races = [r for r in ["Black", "Hispanic/Latino", "Asian", "Other / Multiracial"]
+             if r in set(df.race_ethnicity)]
+    rows = []
+    for (fam, lv), g in df.groupby(["family", "level"]):
+        w = g[g.race_ethnicity == "White"]
+        if len(w) < 8:
+            continue
+        wmed = float(w.base_salary.median())
+        for r in races:
+            sub = g[g.race_ethnicity == r]
+            if len(sub) >= 8:
+                gap = (1 - float(sub.base_salary.median()) / wmed) * 100
+                rows.append(dict(family=fam, level=int(lv), group=r,
+                                 n_group=int(len(sub)), n_white=int(len(w)),
+                                 gap_pct=round(float(gap), 1)))
+    out = pd.DataFrame(rows)
+    flagged = RACE["flagged"].sort_values("gap_pct", ascending=False)
+    flagged_keys = list(zip(flagged.family, flagged.level, flagged.group))
+    keyset = set(flagged_keys)
+    rest = out[[(f, l, r) not in keyset for f, l, r in zip(out.family, out.level, out.group)]]
+    rest = rest.sort_values("gap_pct", ascending=False, kind="stable")
+    head = out.set_index(["family", "level", "group"]).loc[flagged_keys].reset_index()
+    return pd.concat([head, rest]).reset_index(drop=True)
+
 def cost_parts_by_name():
     """The five parts of the true total people cost as ONE ordered dict,
     label -> dollars, worked out from the staff list exactly as the Money
@@ -541,6 +611,27 @@ def _ask_preset(qtext):
     hist.append({"role": "assistant", "text": _PRESET_ANSWERS[qtext]})
     st.session_state["ask_chat_open"] = True
 
+def _chat_submit_typed(question):
+    """Append ONE typed exchange (question + grounded answer) to the
+    shared chat history — or nothing. Submission is idempotent, three
+    ways: the chat form clears itself on submit (clear_on_submit=True in
+    render_ask_chat), an empty or whitespace-only question is ignored
+    here, and a question identical to the one in the exchange that
+    already closes the history is treated as a re-fire of that same
+    submit (for example Enter pressed once more after the answer came
+    back) and is NOT appended a second time. Returns True when an
+    exchange was appended."""
+    q = (question or "").strip()
+    if not q:
+        return False
+    hist = st.session_state.setdefault("chat_history", [])
+    if (len(hist) >= 2 and hist[-2]["role"] == "user" and hist[-1]["role"] == "assistant"
+            and hist[-2]["text"] == q):
+        return False
+    hist.append({"role": "user", "text": q})
+    hist.append({"role": "assistant", "text": _chat_answer(q)})
+    return True
+
 def _toggle_chat():
     """The Ask Chat button's one job: flip the chat open or closed. The
     state lives in session state, so the chat stays as the reader left it
@@ -557,7 +648,10 @@ def render_ask_chat():
     (st.session_state['chat_history'] — ask on one page, keep going on
     another) and the app's ONE chat input. The question box and the Ask
     button live in a single form, so Enter and Ask are the same one
-    submit and each exchange is appended exactly once."""
+    submit, and _chat_submit_typed makes that submit idempotent — the
+    form clears on submit, empty questions are ignored, and an identical
+    repeat of the last exchange is treated as a re-fire — so each
+    exchange is appended exactly once."""
     _open = bool(st.session_state.get("ask_chat_open", False))
     if _open:
         with st.container(key="askchat_panel_wrap"):
@@ -573,10 +667,7 @@ def render_ask_chat():
                                              placeholder="Ask about the numbers \u2014 e.g. 'What does the fix cost as a share of payroll?'")
                 with _ci2:
                     _sent_q = st.form_submit_button("Ask", use_container_width=True)
-            if _sent_q and _typed_q.strip():
-                _hist = st.session_state.setdefault("chat_history", [])
-                _hist.append({"role": "user", "text": _typed_q.strip()})
-                _hist.append({"role": "assistant", "text": _chat_answer(_typed_q.strip())})
+            if _sent_q and _chat_submit_typed(_typed_q):
                 st.rerun()
     with st.container(key="askchat_btn_wrap"):
         st.button("\u2715 Close" if _open else "Ask Chat", key="ask_chat_toggle",
@@ -763,12 +854,17 @@ function(data, root, reduced, d3) {
 # Flagged groups (Fair Pay): horizontal bars, biggest first. Every bar
 # carries its gap AND its word in words ('Fix the pay' / 'Write down the
 # reason' / 'Explained' / 'Needs a look') printed beside it — the meaning
-# never rides on the colour alone. Interactive: a flag-line slider above
-# the chart (4% / 5% / 6%) re-colours the bars — groups under the chosen
-# line grey out — and updates the 'how many groups flagged' count live
-# from the same data; clicking a bar (or focusing it and pressing Enter)
-# shows that group's detail in the readout line under the chart; hovering
-# a bar shows the same detail as a tooltip.
+# never rides on the colour alone. The data covers EVERY group the check
+# measured, not just the ones at or above the standard 5% line (the bars
+# shown are the biggest ones; the rest are counted, not drawn) — so the
+# flag-line slider above the chart (4% / 5% / 6%) genuinely re-colours
+# and recounts at every setting: bars at or above the chosen line carry
+# their label colour and word, bars below it grey out, and the count
+# line counts groups at or above the line among ALL measured groups
+# (the app hands the counts over as data.counts / data.total, worked out
+# from the full set). Clicking a bar (or focusing it and pressing Enter)
+# shows that group's detail in the readout line under the chart;
+# hovering a bar shows the same detail as a tooltip.
 FLAG_BARS_JS = r"""
 function(data, root, reduced, d3) {
   var rows = data.rows;
@@ -842,7 +938,16 @@ function(data, root, reduced, d3) {
       barEls[i].attr('fill', on ? r.color : '#c3cedb');
       labEls[i].style('opacity', on ? 1 : 0.55);
     });
-    countTxt.text(n + ' of ' + rows.length + ' groups at or above the ' + line + '% line');
+    // The count is over EVERY group the check measured, not just the
+    // bars on screen: where the app handed over counts worked out from
+    // the full set (data.counts / data.total), use those; otherwise
+    // count the bars themselves. When some measured groups are not
+    // drawn, the line says so.
+    var total = (data.total != null) ? data.total : rows.length;
+    var count = (data.counts && data.counts[line] != null) ? data.counts[line] : n;
+    var txt = count + ' of ' + total + ' groups at or above the ' + line + '% line';
+    if (rows.length < total) txt += ' \u2014 showing the ' + rows.length + ' biggest of ' + total + ' groups';
+    countTxt.text(txt);
   }
   slider.on('input', applyLine);
   applyLine();
@@ -1607,21 +1712,29 @@ def page_fairpay():
      '<span><span class="sw" style="background:#96702a"></span><b>Write down the reason</b> \u2014 a fair reason may exist; the label means the reason gets written down and checked</span>'
      '<span><span class="sw" style="background:#66788d"></span><b>Explained</b> \u2014 a fair reason we can already see explains the gap</span>'
      '</div>', unsafe_allow_html=True)
-    _flag_chart = M["triage"].copy()
+    # The chart is fed EVERY group cell the check measured (see
+    # gender_flag_cells), biggest gap first, showing the 30 biggest —
+    # so its flag-line slider recounts honestly at 4% and 6%, not just
+    # at the standard 5%. The counts over the full set go over with the
+    # rows, and at the standard line the picture reads exactly as it
+    # always has: the same 20 groups coloured, the rest greyed below.
+    _flag_cells = gender_flag_cells()
+    _flag_counts = {line: int((_flag_cells.gap_pct >= line).sum()) for line in (4, 5, 6)}
+    _flag_chart = _flag_cells.head(30).copy()
     _flag_chart["display_action"] = _flag_chart.action.map(
         {"Adjust": "Fix the pay", "Justify": "Write down the reason", "Explained": "Explained"})
-    _flag_chart = _flag_chart.sort_values("gap_pct", ascending=False)
     _flag_colors = {"Fix the pay": "#b1611a", "Write down the reason": "#96702a", "Explained": "#66788d"}
     _flag_rows = [{"label": f"{r.family} \u2014 Level {int(r.level)}", "gap": float(r.gap_pct),
                    "action": r.display_action, "color": _flag_colors[r.display_action],
                    "people": int(r.n_female) + int(r.n_male)}
                   for r in _flag_chart.itertuples()]
-    _flag_aria = ("Bar chart of the groups flagged with a pay gap of 5% or more, biggest first. "
-                  "Each bar is labelled with its gap and its label: fix the pay, write down the reason, or explained. "
-                  "A slider above the chart moves the flag line between 4% and 6%; clicking a bar shows that group's detail.")
-    d3_component("genderFlagBars", {"rows": _flag_rows, "aria": _flag_aria}, FLAG_BARS_JS,
+    _flag_aria = ("Bar chart of every group the check measured, biggest gap first; the 30 biggest groups are shown. "
+                  "Each bar is labelled with its gap and the label the check's rule gives it: fix the pay, write down the reason, or explained. "
+                  "A slider above the chart moves the flag line between 4% and 6% and recounts the groups at or above it among all the groups measured; clicking a bar shows that group's detail.")
+    d3_component("genderFlagBars", {"rows": _flag_rows, "aria": _flag_aria,
+                                    "counts": _flag_counts, "total": int(len(_flag_cells))}, FLAG_BARS_JS,
                  height=len(_flag_rows) * 32 + 84, aria_label=_flag_aria)
-    st.caption("The table above has the same groups and figures.")
+    st.caption("The table above lists the groups flagged at 5% or more. The picture shows every group the check measured — the ones under the 5% line are in it too, greyed out at that line.")
     budget=st.slider("Money set aside to fix pay (the fix-pay budget)",0,int(M["cost_to_fix"]*1.5)+1000,int(M["cost_to_fix"]),step=5000)
     st.write(f"Fixing everything costs **{fmt(M['cost_to_fix'])}** ({fmt(M['cost_below_min'])} to bring people up to the low end of their range + {fmt(M['cost_adjust_groups'])} to fix the 'Fix the pay' groups). Your budget of {fmt(budget)} covers **{min(100, budget/M['cost_to_fix']*100 if M['cost_to_fix'] else 100):.0f}%** of the full fix. The order we spend in: people below the low end of their range first (that is the biggest legal and fairness risk), then the 'Fix the pay' groups.")
     _fix_csv = FIXLIST.rename(columns={"name":"Name","employee_id":"Employee ID","family":"Kind of job","level":"Level",
@@ -1660,15 +1773,22 @@ def page_fairpay():
         st.write(f"**Groups that need a look — the same 5% flag, job by job:** in {len(RACE['flagged'])} kinds of job at a single level, a group's middle pay sits 5% or more below White staff in that same job and level. These groups are small (the rule used: at least {RACE['min_cell']} people on each side), so treat each one as a prompt to look at the people in it — not as proof on its own.")
         _rf_show = RACE["flagged"].rename(columns={"family":"Kind of job","level":"Level","group":"Group","n_group":"People in the group","n_white":"White staff in the same job and level","gap_pct":"Pay gap (%)"})
         st.dataframe(_rf_show, use_container_width=True, hide_index=True)
-        _race_flag_chart = RACE["flagged"].sort_values("gap_pct", ascending=False)
+        # Same widened scope as the gender chart: every race group cell
+        # the check measured (see race_flag_cells), biggest gap first,
+        # showing the 30 biggest, with the counts over the full set —
+        # so this slider also recounts honestly at 4% and 6%.
+        _race_cells = race_flag_cells()
+        _race_flag_counts = {line: int((_race_cells.gap_pct >= line).sum()) for line in (4, 5, 6)}
+        _race_flag_chart = _race_cells.head(30)
         _race_flag_rows = [{"label": f"{r.family} \u2014 Level {int(r.level)} \u2014 {r.group}", "gap": float(r.gap_pct),
                             "action": "Needs a look", "color": "#b1611a",
                             "people": int(r.n_group) + int(r.n_white)} for r in _race_flag_chart.itertuples()]
-        _race_flag_aria = "Bar chart of the flagged race groups, biggest gap first. Each bar is labelled with its gap and the words needs a look. A slider above the chart moves the flag line between 4% and 6%; clicking a bar shows that group's detail."
+        _race_flag_aria = "Bar chart of every race group the check measured, biggest gap first; the 30 biggest groups are shown. Each bar is labelled with its gap and the words needs a look. A slider above the chart moves the flag line between 4% and 6% and recounts the groups at or above it among all the groups measured; clicking a bar shows that group's detail."
         st.markdown("#### The flagged race groups in one picture")
-        d3_component("raceFlagBars", {"rows": _race_flag_rows, "aria": _race_flag_aria}, FLAG_BARS_JS,
+        d3_component("raceFlagBars", {"rows": _race_flag_rows, "aria": _race_flag_aria,
+                                      "counts": _race_flag_counts, "total": int(len(_race_cells))}, FLAG_BARS_JS,
                      height=len(_race_flag_rows) * 32 + 84, aria_label=_race_flag_aria)
-        st.caption("The table above has the same groups and figures; this picture only makes the order easier to see. Every bar carries its words as well as its colour.")
+        st.caption("The table above lists the groups flagged at 5% or more. The picture shows every group the check measured — the ones under the 5% line are in it too, greyed out at that line. Every bar carries its words as well as its colour.")
     else:
         st.write("**Groups that need a look:** no kind of job at any level has a group whose middle pay sits 5% or more below White staff in that same job and level, where both sides have at least 8 people.")
     st.write("**Women split by race:** switch the picture above to **Women** — it shows the leftover gap for each group of women against White women, and it tells the same story as the gender check: the gap is about the same for women of every background (around 3% against White men), which points the problem at gender and promotion, not at one group of women.")
