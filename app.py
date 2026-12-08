@@ -199,16 +199,26 @@ def bands_box():
     """How the pay bands were built — and where they came from. Shown ONLY
     at the top of the Jobs page — the bands live in exactly one place in
     the app, so the first question a leader asks about them is answered
-    there and nowhere else needs to repeat it. The box
-    is raw HTML, so its content is written as HTML too — markdown markers
-    inside a raw-HTML block are never parsed and would show literally."""
+    there and nowhere else needs to repeat it. The box states ONLY the
+    canonical facts of the formula, plainly: a live rendering carried
+    derived figures of its own (a step count across ladders, a percentage
+    above the middle, a starting middle that matched no job family), and
+    derived numbers in the box read as facts — so there are none here now,
+    only the formula itself and two worked examples of its starting
+    middles, taken from the engine (Operations $42,000 x its 1.00 family
+    factor; Engineering & Tech $52,500 = $42,000 x 1.25). The box is raw
+    HTML, so its content is written as HTML too — markdown markers inside
+    a raw-HTML block are never parsed and would show literally."""
     st.markdown(
      '<div class="bands-box">'
      "<h4>How the pay bands were built — and where they came from</h4>"
      "<ul>"
-     "<li><strong>One formula for every band:</strong> each kind of job starts from a starting middle pay at Level 1, the middle pay grows by <strong>\u00d71.27 for each level up</strong>, and then it is adjusted for the place of work (for example New York is \u00d71.25, because pay there has to stretch further).</li>"
-     "<li><strong>The range is the middle \u00b115%</strong> — the low end is 85% of the middle and the top end is 115%, the same rule for every job.</li>"
-     "<li><strong>Honest note:</strong> these bands were built by that formula for this made-up demo company — they were not bought from a salary survey. A real company would set the starting middles from survey data and keep this same shape.</li>"
+     "<li><strong>Each kind of job has its own starting middle pay at Level 1</strong> — the starting middle differs by kind of job, because the outside market pays differently for different work. Operations starts at <strong>$42,000</strong>; Engineering &amp; Tech starts at <strong>$52,500</strong>.</li>"
+     "<li><strong>The middle pay grows by \u00d71.27 for each level up</strong> — the same step on every ladder.</li>"
+     "<li><strong>Then the middle is adjusted for the place of work</strong> — for example New York is \u00d71.25, because pay there has to stretch further.</li>"
+     "<li><strong>The range is the middle \u221215% to +15%</strong> — the low end is 85% of the middle and the top end is 115%, the same rule for every job.</li>"
+     "<li><strong>Every ladder has 9 steps:</strong> Levels 1\u20134, then 5A and 5B (the two Director steps, sharing one range), then Levels 6\u20138.</li>"
+     "<li><strong>Honest note:</strong> these bands were built by that formula for this made-up demo company — they were not bought from a salary survey, and they do not come from one. A real company would set the starting middles from survey data and keep this same shape.</li>"
      "</ul>"
      "</div>", unsafe_allow_html=True)
 
@@ -2051,10 +2061,11 @@ def page_system():
 
 # ---------------------------------------------------------------------------
 # Page-by-page navigation: one page at a time. The radio above the page is
-# bound to st.session_state; the Next button at the foot of every page sets
-# the same state, and the scroll back to the very top is forced where the
-# page change is detected (see SCROLL_TOP_JS below), so the app reads as
-# a flow, page by page, instead of ten tabs at once.
+# bound to st.session_state; the Next/Previous buttons at the foot of every
+# page set the same state through a callback. Every page change is counted
+# and lands the reader at the very top of the new page (see the scroll
+# reset below), so the app reads as a flow, page by page, instead of ten
+# tabs at once.
 # ---------------------------------------------------------------------------
 PAGES = [("1. Overview", page_overview),
          ("2. How This System Works & the Rules", page_system),
@@ -2066,33 +2077,51 @@ PAGES = [("1. Overview", page_overview),
          ("8. Leader What-If Planner", page_leader),
          ("9. Money View for Finance", page_money),
          ("10. Ask the Numbers", page_ask)]
-# Scroll-to-top on page change. Two earlier mechanisms failed live:
-# anchor/hash scrolling glided and landed at the bottom, and a burst of
-# timed scrollTop=0 resets (50/150/300/550/900 ms) still lost the race —
-# it landed at the top only about 1 time in 4, because Streamlit
-# re-renders in waves after a rerun and its scroll/focus restoration can
-# land AFTER the last timed reset, with nothing left to correct it.
-# This mechanism cannot lose that race:
-#   * history.scrollRestoration is set to 'manual', so the browser never
-#     restores the old position on its own;
-#   * focus is dropped from the clicked button, so the browser does not
-#     scroll back to it;
-#   * a persistent reset loop — a MutationObserver on the app DOM plus a
-#     50 ms interval — forces scrollTop = 0 on the window AND on every
-#     element Streamlit may use as its scroll container. The observer
-#     matters: every re-render wave is a DOM mutation, so every wave
-#     triggers an immediate re-force, whenever in the rerun it lands;
-#   * the loop stops only once the top position has held for a full
-#     second with the new page's hero strip present in the DOM — and it
-#     hard-stops at 4 seconds regardless, so it can never fight the
-#     reader for control of a settled page.
+# Scroll-to-top on page change — THIRD mechanism. The first two failed
+# live in a very specific pattern: the FIRST navigation after a fresh
+# page load landed at the top; EVERY LATER navigation kept the old
+# scroll position, while jumps made from the selector at the top worked
+# (the reader was already at the top). The evidence points at delivery,
+# not at the reset itself: a components.html block whose content is
+# identical on a later rerun is not re-executed by Streamlit — the
+# component is treated as unchanged, its iframe is left in place, and
+# the script inside it never runs again. Both earlier mechanisms (a
+# burst of timed resets; then the persistent MutationObserver loop) were
+# delivered inside that once-only block, so on repeat navigations no
+# reset code ran at all.
+#
+# This mechanism fixes the delivery:
+#   * every page change — Next/Previous button or selector, detected the
+#     same way as before — increments a navigation counter held in
+#     session state (_nav_count);
+#   * the reset component's HTML is built per navigation with the
+#     counter and the target page name embedded in the script text
+#     itself, so the block's content differs on EVERY navigation and
+#     Streamlit mounts it as a new component and executes it every time;
+#   * inside, the persistent reset from the second mechanism is kept
+#     unchanged — it was never the weak part: scrollRestoration 'manual',
+#     focus dropped from the clicked control, a MutationObserver plus a
+#     50 ms interval forcing scrollTop = 0 on the window and on every
+#     element Streamlit may use as its scroll container, stopping only
+#     after the top has held for a full second with the new page's hero
+#     strip present, hard stop at 4 seconds;
+#   * as a second, independent safety net, a zero-height anchor element
+#     whose id carries the same counter is rendered as the first content
+#     element of the run, above the selector: its identity changes on
+#     every navigation, so if Streamlit's own focus/scroll handling
+#     goes to the first changed element after a rerun, that element is
+#     at the top of the page, not the clicked button at the bottom.
 # The global CSS also sets html{scroll-behavior:auto !important}, so no
 # scroll on this page can ever be smoothed into a glide.
 SCROLL_TOP_JS = """<script>
+/* nav-reset __NAV_TOKEN__ */
 (function () {
+  var NAV_RESET_COUNT = __NAV_COUNT__;
+  var NAV_RESET_PAGE = "__NAV_PAGE__";
   var p = window.parent;
   var doc = p.document;
   try { p.history.scrollRestoration = 'manual'; } catch (e) {}
+  try { doc.documentElement.setAttribute('data-nav-reset', NAV_RESET_COUNT + ' -> ' + NAV_RESET_PAGE); } catch (e) {}
   var sels = ['[data-testid="stAppViewContainer"]', '[data-testid="stMain"]', 'section.main', '.main'];
   function toTop() {
     try {
@@ -2145,8 +2174,57 @@ SCROLL_TOP_JS = """<script>
   tick();
 })();
 </script>"""
+
+def scroll_top_html(nav_count, page_label):
+    """The scroll-reset component for ONE navigation. The counter and the
+    target page name are embedded in the script text itself, so the
+    block's content is unique on every navigation — that uniqueness is
+    the fix: Streamlit does not re-execute a components.html block whose
+    content is unchanged from the previous run, and an unchanged reset
+    block is exactly what left later navigations stranded at the old
+    scroll position."""
+    return (SCROLL_TOP_JS
+            .replace("__NAV_TOKEN__", f"#{nav_count} -> {page_label}")
+            .replace("__NAV_COUNT__", str(nav_count))
+            .replace("__NAV_PAGE__", page_label))
+
+# --- Page-change detection, counter, safety-net anchor -------------------
+# The incoming page is read from session state BEFORE the selector is
+# drawn: by the time this script runs, the state already holds the new
+# page — a nav button's callback set it, or the selector's own widget
+# state was updated — which is the same detection the app has always
+# used, just read a few lines earlier so the anchor below can be the
+# first content element of the run.
+_incoming_page = st.session_state.get("page_nav", PAGE_LABELS[0])
+_nav_changed = st.session_state.get("_last_page") not in (None, _incoming_page)
+if _nav_changed:
+    st.session_state["_nav_count"] = st.session_state.get("_nav_count", 0) + 1
+_nav_count = st.session_state.get("_nav_count", 0)
+# Safety net: a zero-height anchor at the very top of the page whose
+# identity changes with the navigation counter (see the mechanism note
+# above). It carries no content and is hidden from assistive tech.
+st.markdown(
+    f'<div id="nav-top-anchor-{_nav_count}" data-nav-count="{_nav_count}" '
+    f'data-nav-page="{_incoming_page}" aria-hidden="true" '
+    'style="height:0;margin:0;padding:0;overflow:hidden;"></div>',
+    unsafe_allow_html=True)
 _current_page = st.radio("Go to a page", PAGE_LABELS, key="page_nav", horizontal=True)
-if st.session_state.get("_last_page") not in (None, _current_page):
-    components.html(SCROLL_TOP_JS, height=0)
+if _current_page != _incoming_page:
+    # The selector returned a page the pre-draw read did not see (not
+    # expected — both read the same state): count it as the navigation
+    # it is, so the reset below is still unique to this change.
+    _nav_changed = True
+    st.session_state["_nav_count"] = _nav_count + 1
+    _nav_count = st.session_state["_nav_count"]
+if _nav_changed:
+    _reset_html = scroll_top_html(_nav_count, _current_page)
+    # The exact HTML handed to the component, kept in session state the
+    # same way the charts keep their data (_viz_data): the test suite
+    # asserts from it that two consecutive navigations emit two
+    # different blocks carrying the incremented counter.
+    st.session_state["_scroll_reset"] = {"count": _nav_count,
+                                         "page": _current_page,
+                                         "html": _reset_html}
+    components.html(_reset_html, height=0)
 st.session_state["_last_page"] = _current_page
 dict(PAGES)[_current_page]()
