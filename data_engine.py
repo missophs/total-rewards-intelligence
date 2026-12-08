@@ -134,8 +134,8 @@ def build_architecture():
                     development_actions="A stretch project at next-level size; A mentor and a senior supporter at the next level; Training aimed at the biggest skill gap; Chances to present work to senior leaders so the work is seen"))
     return pd.DataFrame(rows)
 
-def generate_employees(n=2500):
-    rng = np.random.default_rng(SEED)
+def generate_employees(n=2500, seed=SEED, female_bias=0.030, nonbinary_bias=0.020):
+    rng = np.random.default_rng(seed)
     fams=list(FAMILIES); locs=list(LOCATIONS)
     fam_w=np.array([.14,.11,.12,.13,.12,.08,.06,.10,.06,.08]); fam_w/=fam_w.sum()
     loc_w=np.array([.22,.08,.18,.16,.12,.09,.15])
@@ -158,8 +158,8 @@ def generate_employees(n=2500):
         mn,mid,mx = band_for(fam,lv,loc)
         # pay position: tenure/perf push up within band; gender bias -3%; senior equity etc handled below
         pos = 0.98 + 0.008*tenure[i] + 0.03*(perf[i]-3) + rng.normal(0,0.078)
-        if gender[i]=="Female": pos -= 0.030
-        if gender[i]=="Non-binary": pos -= 0.020
+        if gender[i]=="Female": pos -= female_bias
+        if gender[i]=="Non-binary": pos -= nonbinary_bias
         base = float(np.clip(mid*pos, mid*0.70, mid*1.30))
         bonus_pct = {1:0,2:0,3:0,4:0,5:15,6:20,7:30,8:45}[lv]/100  # bonuses start at Level 5
         bonus = base*bonus_pct*rng.uniform(0.7,1.15)
@@ -185,7 +185,7 @@ def generate_employees(n=2500):
     # Fictional names, drawn from a SEPARATE random stream (its own seed), so
     # every pay figure above stays bit-identical to the data before names
     # were added. Sampled without replacement: every name is unique.
-    name_rng = np.random.default_rng(SEED + 1000)
+    name_rng = np.random.default_rng(seed + 1000)
     combos = list(dict.fromkeys(f"{f} {l}" for f in FIRST_NAMES for l in LAST_NAMES))
     picks = name_rng.permutation(len(combos))[:len(df)]
     df.insert(1, "name", [combos[i] for i in picks])
@@ -256,11 +256,20 @@ def compute_metrics(df):
     m["equity_median_female"]=float(sen[sen.gender=="Female"].equity_grant_value.median())
     m["equity_gap_pct"]=float((1-m["equity_median_female"]/m["equity_median_male"])*100) if m["equity_median_male"] else 0
     # Compression risk: tenure>=5 but compa < new-ish tenure<1 median in same family/level
-    comp=0
-    for _,g in df.groupby(["family","level"]):
-        new=g[g.tenure_years<1]; old=g[g.tenure_years>=5]
-        if len(new)>=3 and len(old): comp+=int((old.compa_ratio < new.compa_ratio.median()).sum())
-    m["compression_risk_n"]=comp
+    comp_df = compression_group(df)
+    m["compression_risk_n"]=len(comp_df)
+    m["compression_median_base"]=float(comp_df.base_salary.median()) if len(comp_df) else 0.0
+    m["compression_mean_base"]=float(comp_df.base_salary.mean()) if len(comp_df) else 0.0
+    # Level 6+ share of the fully loaded cost, and average loaded cost per
+    # person below Level 6 — used by the Leader What-If freeze, so the
+    # freeze touches only Level 6+ money, exactly as its label says.
+    m["l6plus_cost_share"]=float(df[df.level>=6].fully_loaded.sum()/df.fully_loaded.sum()) if len(df) else 0.0
+    m["avg_loaded_below6"]=float(df[df.level<6].fully_loaded.mean()) if (df.level<6).any() else 0.0
+    m["avg_loaded_l6plus"]=float(df[df.level>=6].fully_loaded.mean()) if (df.level>=6).any() else 0.0
+    # Stock pool burn, derived from the actual grant data: one year's worth
+    # of vesting across all current grants (each grant is counted over the
+    # 4 years it is earned).
+    m["stock_yearly_dollars"]=float(df.equity_grant_value.sum()/4)
     # Ridge model (NO protected attributes)
     feats=["family","level_label","location"]; num=["tenure_years","performance"]
     Xall=df[feats+num]; yv=df.base_salary.values
@@ -342,3 +351,174 @@ def clean_title(raw):
     if prefix.strip().lower() in core.lower(): prefix = ""
     return f"{prefix}{core} \u2014 {family}", family, level
 
+
+
+# ---------------------------------------------------------------------------
+# Added for the executive-audit build. Everything below is computed from the
+# same employee table and the same fair-reasons controls as the rest of the
+# app. Race and gender are used ONLY as lenses to check outcomes — never as
+# inputs that set anyone's pay.
+# ---------------------------------------------------------------------------
+
+def compression_group(df):
+    """The people at risk of pay compression: in the job 5+ years but paid
+    below the middle pay position of new starters in the same kind of job at
+    the same level. Same rule the headline count has always used."""
+    rows=[]
+    for _,g in df.groupby(["family","level"]):
+        new=g[g.tenure_years<1]; old=g[g.tenure_years>=5]
+        if len(new)>=3 and len(old):
+            rows.append(old[old.compa_ratio < new.compa_ratio.median()])
+    return pd.concat(rows) if rows else df.iloc[0:0].copy()
+
+def gap_summary(df):
+    """Just the two headline gaps (starting gap and leftover gap), worked out
+    exactly the way compute_metrics does it. Used for the prior-cycle data."""
+    raw=float((1-df[df.gender=="Female"].base_salary.median()/df[df.gender=="Male"].base_salary.median())*100)
+    X=_design(df,["family","level_label","location"],extra=["tenure_years","performance"])
+    X["is_female"]=(df.gender=="Female").astype(float).values
+    y=np.log(df.base_salary.values)
+    ols=LinearRegression().fit(X,y)
+    adj=float(-ols.coef_[list(X.columns).index("is_female")]*100)
+    return {"raw_gap_pct":raw, "adjusted_gap_pct":adj, "headcount":int(len(df))}
+
+def generate_prior_employees():
+    """Last cycle's staff list for the demo: a second made-up dataset (its own
+    seed) built the same way as today's, except the unexplained pay bias
+    against women was bigger then (5.5% built in, vs 3.0% today). It exists
+    only so the app can show whether the gap is getting better or worse."""
+    return generate_employees(seed=7, female_bias=0.055, nonbinary_bias=0.040)
+
+RACE_MIN_CELL = 8    # smallest group size for a family+level flag (same as the gender check)
+RACE_MIN_GROUP = 30  # smallest group size for a company-wide leftover gap to be shown
+
+def race_audit(df):
+    """The same fairness check as the gender audit, with race/ethnicity as the
+    lens instead. Fair reasons held equal: kind of job, level, place of work,
+    time in the job, performance. White staff are the comparison group (the
+    largest group). Returns a dict of DataFrames and figures for Page 3."""
+    out={}
+    X=_design(df,["family","level_label","location"],extra=["tenure_years","performance"])
+    races=[r for r in ["Black","Hispanic/Latino","Asian","Other / Multiracial"] if r in set(df.race_ethnicity)]
+    for r in races:
+        X[f"race::{r}"]=(df.race_ethnicity==r).astype(float).values
+    y=np.log(df.base_salary.values)
+    ols=LinearRegression().fit(X,y); cols=list(X.columns)
+    white=df[df.race_ethnicity=="White"]; white_med=float(white.base_salary.median())
+    rows=[]
+    for r in ["White"]+races:
+        g=df[df.race_ethnicity==r]; med=float(g.base_salary.median())
+        raw=(1-med/white_med)*100 if r!="White" else 0.0
+        leftover=float(-ols.coef_[cols.index(f"race::{r}")]*100) if r!="White" else 0.0
+        rows.append(dict(group=r, n=int(len(g)), median_base=med,
+                         raw_gap_pct=round(raw,1), leftover_gap_pct=round(leftover,1),
+                         shown=bool(len(g)>=RACE_MIN_GROUP)))
+    out["by_group"]=pd.DataFrame(rows)
+    # Group-by-group flags: same kind of job at the same level, middle pay of
+    # the group vs middle pay of White staff in that same job and level,
+    # flagged at 5% or more, only where both sides have at least 8 people.
+    flags=[]
+    for (fam,lv),g in df.groupby(["family","level"]):
+        w=g[g.race_ethnicity=="White"]
+        if len(w)<RACE_MIN_CELL: continue
+        wmed=float(w.base_salary.median())
+        for r in races:
+            sub=g[g.race_ethnicity==r]
+            if len(sub)>=RACE_MIN_CELL:
+                gap=(1-float(sub.base_salary.median())/wmed)*100
+                if gap>=5:
+                    flags.append(dict(family=fam, level=int(lv), group=r, n_group=int(len(sub)),
+                                      n_white=int(len(w)), gap_pct=round(float(gap),1)))
+    out["flagged"]=pd.DataFrame(flags) if flags else pd.DataFrame(
+        columns=["family","level","group","n_group","n_white","gap_pct"])
+    # One closer look: women, split by race — leftover gap for each group of
+    # women vs White men, from one check with a dummy for each combined group.
+    X2=_design(df,["family","level_label","location"],extra=["tenure_years","performance"])
+    combos={}
+    for r in ["White"]+races:
+        key=f"Female::{r}"
+        X2[key]=((df.gender=="Female")&(df.race_ethnicity==r)).astype(float).values
+        combos[key]=int(((df.gender=="Female")&(df.race_ethnicity==r)).sum())
+    ols2=LinearRegression().fit(X2,y); cols2=list(X2.columns)
+    wrows=[]
+    for r in ["White"]+races:
+        key=f"Female::{r}"; n=combos[key]
+        wrows.append(dict(group=f"Women — {r}", n=n,
+                          leftover_gap_pct=round(float(-ols2.coef_[cols2.index(key)]*100),1),
+                          shown=bool(n>=RACE_MIN_GROUP)))
+    out["women_by_race"]=pd.DataFrame(wrows)
+    out["min_cell"]=RACE_MIN_CELL; out["min_group"]=RACE_MIN_GROUP
+    return out
+
+def build_fix_list(df, M):
+    """The person-by-person fix list behind the headline cost to fix: one row
+    per person who gets a raise, built with exactly the same rules (and so
+    adding up to exactly the same total) as the cost worked out in
+    compute_metrics: people below the low end of their range are raised to
+    that low end; women in 'Fix the pay' groups are raised by their group's
+    gap, never above the top of their range."""
+    below_s, adjust_s = fix_components(df, M)
+    raises={}
+    for eid in set(below_s.index)|set(adjust_s.index):
+        amt=float(below_s.get(eid,0.0)+adjust_s.get(eid,0.0))
+        if amt>0: raises[eid]=amt
+    rows=[]
+    for eid,amt in raises.items():
+        r=df[df.employee_id==eid].iloc[0]
+        rows.append(dict(name=r["name"], employee_id=eid, family=r.family, level=int(r.level),
+                         current_pay=float(r.base_salary), target_pay=float(r.base_salary+amt),
+                         raise_needed=round(amt,2)))
+    out=pd.DataFrame(rows)
+    if len(out): out=out.sort_values("raise_needed",ascending=False).reset_index(drop=True)
+    return out
+
+def fix_components(df, M):
+    """The two parts of the fix, per person, as two Series indexed by
+    employee_id: (a) the raise to the low end of the range for people below
+    it, and (b) the raise for women in 'Fix the pay' groups. Used by the fix
+    list and by the merit page, so both always agree."""
+    below={}
+    for _,r in df[df.below_min].iterrows():
+        below[r.employee_id]=float(r.band_min-r.base_salary)
+    adjust={}
+    if len(M["triage"]):
+        for _,t in M["triage"][M["triage"].action=="Adjust"].iterrows():
+            sub=df[(df.family==t.family)&(df.level==t.level)&(df.gender=="Female")]
+            for _,r in sub.iterrows():
+                lift=float(min(r.base_salary*(t.gap_pct/100), r.band_max-r.base_salary))
+                if lift>0: adjust[r.employee_id]=adjust.get(r.employee_id,0.0)+lift
+    return pd.Series(below, dtype=float), pd.Series(adjust, dtype=float)
+
+# Made-up market figures for the demo (Page 5). Real survey data is not free,
+# so these are invented factors per kind of job, applied to Northbridge's own
+# range middle. They are labeled as made-up wherever they are shown.
+MARKET_FACTORS = {"Operations":1.03,"Sales & Business Development":1.06,"Customer Service":0.97,
+ "Clinical / Healthcare":1.08,"Manufacturing":1.01,"Finance & Accounting":1.05,
+ "Human Resources":0.99,"Engineering & Tech":1.10,"Marketing":1.02,"Admin / Support":0.96}
+
+def market_mid(family, level, location="Remote US"):
+    """The demo market middle pay for a job: Northbridge's own range middle
+    for that job and place, moved by the made-up market factor for the kind
+    of job."""
+    _, mid, _ = band_for(family, level, location)
+    return mid * MARKET_FACTORS[family]
+
+def keep_up_cost(df, drift_pct):
+    """If pay ranges rise by drift_pct to keep up with the market, the base-pay
+    cost of bringing everyone back up to at least the new low end of their
+    range. Worked out person by person from the real staff list."""
+    if drift_pct<=0: return 0.0
+    new_min=df.band_min*(1+drift_pct/100)
+    return float((new_min-df.base_salary).clip(lower=0).sum())
+
+# Plain readiness lines for the places Northbridge employs people (Page 10).
+# A general summary only — not legal advice.
+LOCATION_LAWS = [
+ ("New York","Yes — state and city rules require the pay range in most job adverts.","Yes — larger employers report pay data to the state.","Ranges in every advert; keep the data ready for reporting."),
+ ("San Francisco (California)","Yes — California requires the pay scale in job adverts.","Yes — employers with 100+ staff file a yearly pay data report.","Ranges in every advert; yearly report filed on time."),
+ ("Austin (Texas)","No state rule today.","No state rule today.","Follow the rule of the place where the person will work, not where the office is."),
+ ("Chicago (Illinois)","Yes — Illinois requires the pay scale and benefits summary in adverts.","Yes — larger employers file pay data with the state.","Ranges and benefits in every advert; keep filings current."),
+ ("Denver (Colorado)","Yes — Colorado requires pay and benefits information in adverts.","No separate state report today.","Pay and benefits information in every advert."),
+ ("London (United Kingdom)","No general rule requiring ranges in adverts.","Yes — employers with 250+ staff publish a gender pay gap report each year.","Yearly gender pay gap report published on time."),
+ ("Remote US","It depends on the state the person lives and works in.","It depends on that state too.","Check the rule for each person's home state before advertising."),
+]

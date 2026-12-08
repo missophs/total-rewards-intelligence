@@ -4,19 +4,27 @@ A demo built for **Melissa Weiss's portfolio**. It brings the whole pay system
 into one place, with this system (AI) doing the heavy lifting so people save
 time:
 
-- checking pay for fairness, and saying the pay ranges out loud (open pay)
+- checking pay for fairness — by gender and by race — and saying the pay
+  ranges out loud (open pay), with the person-by-person fix list ready to
+  download for payroll
 - job levels, pay ranges, and a written path to the next level for every job
 - checking a job offer — salary, bonus, stock awards, and benefits together —
-  before it goes out
-- guessing a fair salary for a job from past pay, and looking ahead to how
-  market pay is moving
-- splitting a limited pot of yearly raise money in the fairest order
-- what-if planning for the chief executive, and a true-cost money view for
-  the finance chief
+  before it goes out, with every check written into a decision record
+- guessing a fair salary for a job from past pay, comparing it with (made-up,
+  clearly labeled) market figures, and looking ahead to how market pay moves
+- splitting a limited pot of yearly raise money in the fairest order, with
+  the start month costed honestly and an "after" picture of the pay gap
+- what-if planning for the chief executive — two scenarios side by side, the
+  cost broken into its pieces, a freeze that really only touches Level 6 and
+  above — and a true-cost money view for the finance chief, with your own
+  budget file if you load one and a stock burn rate worked out from the
+  grants people actually hold
 - a question-and-answer helper that only uses this app's own numbers, plus
   a one-page pay-and-benefits summary for any employee
-- a clear page on how this system works, what it never uses, and the
-  rules a person must follow
+- a clear page on how this system works, what it never uses, the rules a
+  person must follow, and a place-by-place readiness table for the
+  pay-openness laws — plus last cycle's result next to this cycle's, so
+  leaders can see whether the gap is closing, and what doing nothing costs
 
 **Every number is made up.** Northbridge Group is an invented company with
 about 2,500 made-up employees, created the same way every time from a fixed
@@ -48,6 +56,15 @@ a person approves every pay decision.
    start at Level 6 and are not guaranteed.
 6. Every page of the app also carries its own short "How the numbers on
    this page were worked out" box, specific to that page's method.
+7. The same fairness check is run with race as the lens: starting gaps by
+   group, the gap left after the same fair reasons, job-by-job flags at 5%
+   or more (only where each side has at least 8 people), and women split by
+   race (only shown for groups of at least 30 people).
+8. "Last cycle" is a second made-up dataset, built the same way with a
+   bigger built-in gap (5.6% left after fair reasons, vs 3.0% now), so the
+   app can show the direction honestly. The market figures on the Compare
+   Pay page are made up for the demo and labeled as such wherever they
+   appear — real survey data is not free.
 
 ## How to run it
 ```
