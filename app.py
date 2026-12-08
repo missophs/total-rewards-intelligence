@@ -546,7 +546,10 @@ def _chat_figures():
     # Team budgets: the demo budgets, worked out exactly as the Money View page does.
     fc = df.groupby("cost_center").fully_loaded.sum()
     bd = fc * np.linspace(0.94, 1.06, len(fc))
-    var = (fc - bd) / bd * 100
+    # fillna(0): if a loaded file's costs sum to zero, the raw variance
+    # is all-NaN and idxmax/idxmin would raise — 0% variance is the
+    # honest reading of that case.
+    var = ((fc - bd) / bd * 100).fillna(0)
     c["worst_cc"] = var.idxmax(); c["worst_var"] = float(var.max())
     c["best_cc"] = var.idxmin(); c["best_var"] = float(var.min())
     # The yearly raise budget at its standard 3% setting, and its after picture,
@@ -1620,8 +1623,11 @@ def _five_things():
     lines.append(f"**{M['compression_risk_n']} long-serving people are paid less than new starters in the same job** (pay compression) — priced the way the doing-nothing working prices it, about {fmt(DO_NOTHING_COST)} is at risk if 1 in 5 of them leaves over pay.")
     fc = df.groupby("cost_center").fully_loaded.sum()
     bd = fc * np.linspace(0.94, 1.06, len(fc))
-    var = (fc - bd) / bd * 100
-    lines.append(f"**Budget code {var.idxmax()} is furthest over its plan — {float(var.max()):.1f}% over**, about {fmt(float((fc - bd).loc[var.idxmax()]))} more than planned (demo budgets, until a real budget file is loaded on the Money View page).")
+    var = ((fc - bd) / bd * 100).fillna(0)
+    if len(var):
+        lines.append(f"**Budget code {var.idxmax()} is furthest over its plan — {float(var.max()):.1f}% over**, about {fmt(float((fc - bd).loc[var.idxmax()]))} more than planned (demo budgets, until a real budget file is loaded on the Money View page).")
+    else:
+        lines.append("**Team budgets:** no budget code stands out in this check — there are no team cost figures to line up against a plan.")
     lines.append(f"**Women hold {M['promo_female']:.1f}% of level 6 and above jobs, against {M['promo_male']:.1f}% for men** — who gets promoted is the gap underneath the pay gap, and no pay fix on its own closes it.")
     return lines
 
@@ -1680,19 +1686,40 @@ def _doing_nothing_block(intro):
 def _put_your_numbers_in():
     """Page 1's input section — the demonstration loop, up front: minimal
     input in, everything else calculated automatically. One file in (a
-    staff list, one row per person); the app does the maths. The section
-    shows what a row looks like, offers the example company's own staff
-    list to download and drop straight back in, offers a blank file with
-    the same columns to start from, and carries the upload box. When a
-    file is loaded, the Your-numbers panel appears under the box."""
+    staff list, one row per person); the app does the maths. Before any
+    upload the section shows ONLY the instructions, the two steps, the
+    what-goes-in column list, the example-sheet sample table, the two
+    download buttons and the upload box — no result lines, no
+    placeholder numbers. The Your-numbers panel (the results: people,
+    middle pays, gaps, flagged groups, fix cost) is an OUTPUT of an
+    upload and renders only while a visitor's file is active."""
     st.markdown("#### Put your numbers in")
     st.write("**Drop in a staff list — or look at the example below first.**")
     st.write("One file in — everything else is worked out for you. You don't fill in the answers. You drop in one staff list and the app does the maths: the starting gap, the gap left after fair reasons, the flagged groups and the label each one gets, who is paid below their range, and what a fix would cost — all of it, from that one file, with nothing else to type in.")
-    st.markdown("**The loop, in three steps:**\n\n"
-                "1. **Download the example staff list** — the made-up example company's own file: one row per person, all 2,500 of them.\n"
-                "2. **Drop it back in here** — the upload box below.\n"
-                "3. **Watch everything fill in** — every page of the app works itself out from the file. All we did was upload a spreadsheet.")
-    st.write("**What goes in — one row per person, with these columns.** This is what a row looks like (the first four people from the example file):")
+    st.markdown("**To see it work, in two steps:**\n\n"
+                f"1. **Download the example staff list** — the made-up example company's own file: one row per person, all {len(EXAMPLE_DF):,} of them.\n"
+                "2. **Drop it back in here** — the upload box below.\n\n"
+                "Watch everything fill in — every page of the app works itself out from the file. All we did was upload a spreadsheet.")
+    st.markdown("**Upload your staff report with the following information in it:**\n\n"
+                "One row per person, with these columns:\n\n"
+                "- Person id\n"
+                "- Name\n"
+                "- Kind of job (family)\n"
+                "- Level\n"
+                "- Place of work\n"
+                "- Base pay\n"
+                "- Bonus\n"
+                "- Stock award value\n"
+                "- Overtime\n"
+                "- Gender\n"
+                "- Race/ethnicity\n"
+                "- Time in the job\n"
+                "- Performance\n"
+                "- Pay range low end, middle and top end\n"
+                "- Team (department)\n"
+                "- Budget code (cost center)\n\n"
+                "The pay range columns are optional: if your file leaves them out, the app builds the ranges itself — and tells you it did.")
+    st.write("Here is an example of what your sheet should look like — this is what a row looks like (the first four people from the example file):")
     _sample = example_staff_list(EXAMPLE_DF).head(4)
     _sample_show = pd.DataFrame({
         "Person id": _sample.employee_id, "Name": _sample.name, "Job family": _sample.family,
@@ -1702,9 +1729,9 @@ def _put_your_numbers_in():
         "Gender": _sample.gender, "Race": _sample.race_ethnicity,
         "Time in job (years)": _sample.tenure_years, "Performance (1\u20135)": _sample.performance,
         "Range low end": _sample.band_min.map(fmt), "Range middle": _sample.band_mid.map(fmt),
-        "Range top end": _sample.band_max.map(fmt)})
+        "Range top end": _sample.band_max.map(fmt),
+        "Team": _sample.department, "Budget code": _sample.cost_center})
     st.dataframe(_sample_show, use_container_width=True, hide_index=True)
-    st.write("The file also carries each person's pay range for their job, level and place (the low end, middle and top end columns) and their team budget code. If your file leaves the range columns out, the app builds the ranges itself, by its usual formula, starting from your file's own Level 1 middle pay for each kind of job — and the panel below says which it did. Pay is carried at full precision, so the file you download here gives back the example's exact figures when you drop it in.")
     _dl1, _dl2 = st.columns(2)
     _dl1.download_button("Download the example staff list (2,500 people)",
                          example_staff_list(EXAMPLE_DF).to_csv(index=False),
@@ -1810,24 +1837,15 @@ def page_overview():
     # leadership memo. While a visitor's file is loaded, the same
     # sections run on the file's numbers under a 'Your file' divider,
     # and the banner at the top of every page says so.
-    if DATA_SOURCE_NAME:
-        hero(f"This app shows how we evaluate a company's pay: it levels jobs and sets pay ranges, checks pay for fairness group by group, checks job offers before they go out, looks ahead to how market pay is moving, and prices what fixing a problem would cost — worked here on your file, {DATA_SOURCE_NAME}, with a person deciding every step.",
-             [("People in your file:", f"{M['headcount']:,}"),
-              ("Kinds of job in your file:", f"{df.family.nunique()}"),
-              ("Places of work in your file:", f"{df.location.nunique()}"),
-              ("Who decides every pay decision:", "A person — always")])
-    else:
-        hero("This app shows how we evaluate a company's pay: it levels jobs and sets pay ranges, checks pay for fairness group by group, checks job offers before they go out, looks ahead to how market pay is moving, and prices what fixing a problem would cost — worked here on a made-up example company, with a person deciding every step.",
-             [("People in the example company:", f"{M['headcount']:,}"),
-              ("Kinds of job in the example:", f"{len(FAMILIES)}"),
-              ("Places of work in the example:", f"{len(LOCATIONS)}"),
-              ("Who decides every pay decision:", "A person — always")])
+    # Page 1 opens WITHOUT a hero strip or stat cards (Melissa's
+    # direction): the visitor arrives with nothing, so the page starts
+    # from the upload. The result lines — people in the file, kinds of
+    # job, places of work, the file's figures — are OUTPUTS: they are
+    # filled in and shown only in the Your-numbers panel, once an
+    # upload has actually happened, never at the top of the page and
+    # never before an upload.
     st.markdown("#### What this app is")
-    st.markdown("**Start here:** Northbridge Group is a made-up company with "
-     f"**{len(EXAMPLE_DF):,} employees** in many kinds of work — Operations, Clinical, Manufacturing, Sales, Customer Service and more, not just tech. "
-     "Northbridge is the example this app is worked on: nothing here is a finding about a real company, and no real person's pay is shown. "
-     "What the app does, in minutes where the work used to take a pay team weeks: it sets job levels and pay ranges, checks pay for fairness, "
-     "checks job offers before they go out, looks ahead to how market pay is moving, and turns it all into a plan that company leaders and the finance chief can act on.")
+    st.markdown("What the app does, in minutes where the work used to take a pay team weeks: it sets job levels and pay ranges, checks pay for fairness, checks job offers before they go out, looks ahead to how market pay is moving, and turns it all into a plan that company leaders can act on.")
     _put_your_numbers_in()
     st.markdown("#### How it works — what it uses, and what a person decides")
     st.markdown(
@@ -1838,11 +1856,19 @@ def page_overview():
      "A flagged group gets a label, not a final answer: the label says where to look.\n\n"
      "**What a person still decides:** every pay decision. The system never changes anyone's pay on its own, never sends anything on its own — a person approves every fix, every offer, and every promotion.")
     _near = near_flag_groups()
-    _below_by_band = df[df.below_min].groupby(["family", "level"]).size()
-    _bb_fam, _bb_lv = _below_by_band.idxmax(); _bb_n = int(_below_by_band.max())
+    # The below-range counts can be EMPTY (a file where nobody is paid
+    # under their range — the 4-row template file is one). idxmax() on
+    # an empty series raises ValueError, so the line is worded for the
+    # zero case instead of ever taking idxmax on nothing.
+    _below_by_band = df[df.below_min].groupby(["family", "level"]).size().fillna(0)
+    if len(_below_by_band) and int(_below_by_band.max()) > 0:
+        _bb_fam, _bb_lv = _below_by_band.idxmax(); _bb_n = int(_below_by_band.max())
+        _bb_line = f"**For example, it would notice {_bb_fam} at Level {_bb_lv} has the most people paid under their range** \u2014 {_bb_n} people paid below the lowest pay their range allows. Each of them would be owed a raise to at least the low end, and that money is inside the {fmt(M['cost_to_fix'])} fix in this example."
+    else:
+        _bb_line = "**For example, it would notice nobody is paid under their range** \u2014 every person in this check is paid at or above the low end of their pay range, so nobody is owed a raise just to reach it."
     noticed_box([
         (f"**For example, it would notice {len(_near)} groups sitting just under the flag line** \u2014 the closest is {_near[0][0]} at Level {_near[0][1]}, at {_near[0][2]:.1f}%, just under the 5% line where a group gets flagged. If it drifts over next cycle, it would join the flagged list and add to the fix cost." if _near else ""),
-        f"**For example, it would notice {_bb_fam} at Level {_bb_lv} has the most people paid under their range** \u2014 {_bb_n} people paid below the lowest pay their range allows. Each of them would be owed a raise to at least the low end, and that money is inside the {fmt(M['cost_to_fix'])} fix in this example.",
+        _bb_line,
         f"**For example, it would notice {M['compression_risk_n']} long-serving people earning less than new starters in the same job** \u2014 pay compression (long-serving people caught up or passed by newer hires). It is the main reason experienced people leave, and in this example doing nothing puts about {fmt(DO_NOTHING_COST)} at risk.",
     ])
     st.markdown("---")
@@ -2008,13 +2034,26 @@ def page_jobs():
     example_tag()
     bands_box()
     _lvl_counts = df.level.value_counts()
-    _below_fam = df[df.below_min].groupby("family").size()
-    _above_fam = df[df.above_max].groupby("family").size()
+    _below_fam = df[df.below_min].groupby("family").size().fillna(0)
+    _above_fam = df[df.above_max].groupby("family").size().fillna(0)
     _l8 = arch[arch.step == "8"]
     _top_row = _l8.loc[_l8.band_mid.idxmax()]; _bot_row = _l8.loc[_l8.band_mid.idxmin()]
+    # Either count can be EMPTY (nobody under / nobody over their range
+    # in the loaded file) — idxmax on an empty series raises ValueError,
+    # so the sentence is built only from the sides that have people.
+    _has_below = bool(len(_below_fam)) and int(_below_fam.max()) > 0
+    _has_above = bool(len(_above_fam)) and int(_above_fam.max()) > 0
+    if _has_below and _has_above:
+        _uo_line = f"**For example, it would notice most people paid under their range are in {_below_fam.idxmax()}** \u2014 {int(_below_fam.max())} people below the lowest pay their range allows; they would be owed raises and would be in the fix list. The most paid over the top end are in {_above_fam.idxmax()} ({int(_above_fam.max())} people) \u2014 that usually means the range needs a look, not that anyone's pay gets cut."
+    elif _has_below:
+        _uo_line = f"**For example, it would notice most people paid under their range are in {_below_fam.idxmax()}** \u2014 {int(_below_fam.max())} people below the lowest pay their range allows; they would be owed raises and would be in the fix list. Nobody is paid over the top end of their range in this check."
+    elif _has_above:
+        _uo_line = f"**For example, it would notice the most paid over the top end are in {_above_fam.idxmax()}** \u2014 {int(_above_fam.max())} people over the top end of their range \u2014 that usually means the range needs a look, not that anyone's pay gets cut. Nobody is paid under their range in this check."
+    else:
+        _uo_line = "**For example, it would notice everyone is paid inside their range** \u2014 nobody below the low end and nobody over the top end in this check."
     noticed_box([
         f"**For example, it would notice Level {int(_lvl_counts.idxmax())} carries the company** \u2014 {int(_lvl_counts.max())} of the {M['headcount']:,} staff in this example sit at that one step, so its pay range decides more people's pay than any other step's.",
-        f"**For example, it would notice most people paid under their range are in {_below_fam.idxmax()}** \u2014 {int(_below_fam.max())} people below the lowest pay their range allows; they would be owed raises and would be in the fix list. The most paid over the top end are in {_above_fam.idxmax()} ({int(_above_fam.max())} people) \u2014 that usually means the range needs a look, not that anyone's pay gets cut.",
+        _uo_line,
         f"**For example, it would notice the top step pays {fmt(_top_row.band_mid)} in {_top_row.family} against {fmt(_bot_row.band_mid)} in {_bot_row.family}** \u2014 every ladder rises \u00d71.27 a step, so where a ladder starts is what sets the gap between kinds of job.",
     ])
     fam=st.selectbox("Kind of job (job family)", list(FAMILIES))
@@ -2787,7 +2826,7 @@ def page_leader():
 def page_money():
     _fc_all = df.groupby("cost_center").fully_loaded.sum()
     _bd_all = _fc_all * np.linspace(0.94, 1.06, len(_fc_all))
-    _var_all = (_fc_all - _bd_all) / _bd_all * 100
+    _var_all = ((_fc_all - _bd_all) / _bd_all * 100).fillna(0)
     _over_all = _fc_all - _bd_all
     _yrs_pool = POOL_SHARES / (M["stock_yearly_dollars"] / SHARE_PRICE)
     hero(f"This page shows how the money view is built: what each person is paid, the costs that sit on top of pay, every team set against its budget, and the stock pool counted from the grants people actually hold. For this company, the true cost of employing everyone would be {fmt(M['total_labor_cost'])} \u2014 base pay is {fmt(float(df.base_salary.sum()))} of it; the rest is bonuses, overtime, stock, and the costs that sit on top of pay.",
