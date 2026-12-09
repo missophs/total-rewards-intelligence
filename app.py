@@ -1515,44 +1515,489 @@ function(data, root, reduced, d3) {
 }
 """
 
-import os as _os
-try:
-    _ladder_component = components.declare_component(
-        "career_ladder_3d",
-        path=_os.path.join(_os.path.dirname(_os.path.abspath(__file__)), "ladder_component"))
-except Exception:
-    _ladder_component = None
+# ---------------------------------------------------------------------------
+# The career ladder (Jobs page): ONE self-contained inline component.
+#
+# Three declared-component builds (Streamlit's declare-a-component
+# route over ladder_component/) failed identically on Streamlit Cloud — the
+# component iframe never executed, not even its static text — while
+# every inline components.html visual in this app (the D3 and Chart.js
+# charts, which travel as srcDoc inside the app protocol) renders fine
+# live. So the ladder rides the channel that demonstrably works:
+# components.html with the pinned three.js 0.160.0 ES-module build via
+# importmap from jsDelivr — the pattern this ladder itself used live
+# for days before the component experiment, and the one the Workforce
+# Intelligence 3D scenes proved on the same deployment route.
+#
+# The component OWNS the job description. It is fed every step's bar
+# AND every step's full description, built from the same arch rows the
+# Jobs page used to render as a Streamlit block; clicking a bar lights
+# the bar up and opens that step's description card directly under the
+# bars, inside the component. There is no second description on the
+# page and no separate level picker — the component is the picker.
+# (The ladder_component/ folder is still in the repo, unreferenced.)
+# ---------------------------------------------------------------------------
 
-def career_ladder_3d(fam):
-    """The Jobs page's 3D career ladder: one rising bar per level for the
-    selected job family, each bar's height proportional to that step's band
-    middle pay read from the same architecture table the page displays
-    (arch.band_mid, Remote US reference bands). Level 5's two steps, 5A and
-    5B, stand side by side at the same height in an accent colour because
-    they share one band. The scene is a declared component (see
-    ladder_component/index.html): CLICKING A BAR reports the click back as
-    the component's value, and the clicked step is parked in
-    _pending_jobs_step — the Jobs page applies it to the same jobs_step
-    state the step boxes set, at the top of the page before the level
-    slider is drawn, so the job description above the ladder switches to
-    the clicked step and the bar stays lit. The component also lights the
-    bar itself the moment it is clicked. If WebGL or the CDN is
-    unavailable the reader gets a plain-words fallback, never a black box."""
-    _order = ["1", "2", "3", "4", "5A", "5B", "6", "7", "8"]
-    _rows = arch[arch.family == fam].set_index("step")
-    steps = [{"code": s, "label": f"L{s}", "pay": fmt(_rows.loc[s, "band_mid"]),
-              "mid": float(_rows.loc[s, "band_mid"])} for s in _order]
-    if _ladder_component is None:
-        st.caption("The 3D ladder could not start here — the step boxes below set the same step.")
-        return
-    _clicked = _ladder_component(steps=steps, family=fam,
-                                 selected=st.session_state.get("jobs_step", "3"),
-                                 key="ladder_click", default=None)
-    if isinstance(_clicked, dict) and _clicked.get("step") in _order:
-        if st.session_state.get("_ladder_last_click") != _clicked:
-            st.session_state["_ladder_last_click"] = _clicked
-            st.session_state["_pending_jobs_step"] = _clicked["step"]
-            st.rerun()
+LADDER_ORDER = ["1", "2", "3", "4", "5A", "5B", "6", "7", "8"]
+LADDER_SCENE_H = 300
+
+def _ladder_step_payload(rows, step):
+    """One step's bar + full description, shaped exactly the way the
+    Jobs page's description block used to render it from the same arch
+    row: title and summary, the same-band note for the Level 5 pair,
+    the years guide, the pay range, the bonus and stock lines, the
+    work and the decisions it owns, the true-cost block (middle pay,
+    bonus aim, the 32-cents load, the total — Operations Level 6 comes
+    to $219,797 a year), skills, what doing the job well looks like,
+    and the whole next-level block, whose readiness list is the
+    standard list split on its separators."""
+    row = rows.loc[step]
+    lvl = int(row.level)
+    bonus_amt = row.band_mid * row.bonus_target_pct / 100 if row.bonus_target_pct else 0
+    pay_total = row.band_mid + bonus_amt
+    load_amt = pay_total * (LOAD_FACTOR - 1)
+    d = {
+        "code": step, "label": f"L{step}", "mid": float(row.band_mid),
+        "pay": fmt(row.band_mid),
+        "title": f"{row.title_example} (Level {step})",
+        "summary": row.jd_summary,
+        "same_band": step in ("5A", "5B"),
+        "experience": row.experience_guide,
+        "band_min": fmt(row.band_min), "band_mid": fmt(row.band_mid),
+        "band_max": fmt(row.band_max),
+        "bonus": (f"{row.bonus_target_pct}%" if row.bonus_target_pct
+                  else "None — starts at Level 5"),
+        "stock": (f"{fmt(row.equity_guideline_low)} – {fmt(row.equity_guideline_high)}"
+                  if lvl >= 6 else "None — starts at Level 6"),
+        "stock_note": ("Stock awards are not guaranteed — some people at this level "
+                       "get one and some do not." if lvl >= 6 else ""),
+        "bonus_stock_caption": bool((not row.bonus_target_pct) or lvl < 6),
+        "work": row.responsibilities, "decisions": row.decisions_owned,
+        "cost_mid": fmt(row.band_mid),
+        "cost_bonus_pct": (f"{row.bonus_target_pct}" if row.bonus_target_pct else ""),
+        "cost_bonus": (fmt(bonus_amt) if row.bonus_target_pct else ""),
+        "cost_load": fmt(load_amt),
+        "cost_total": fmt(pay_total * LOAD_FACTOR),
+        "skills": row.skills, "success": row.success_looks_like,
+        "next": None,
+    }
+    if step != "8":
+        nxt_step = LADDER_ORDER[LADDER_ORDER.index(step) + 1]
+        nxt = rows.loc[nxt_step]
+        d["next"] = {
+            "step": nxt_step,
+            "this_resp": row.responsibilities, "next_resp": nxt.responsibilities,
+            "exp_this": row.experience_guide, "exp_next": nxt.experience_guide,
+            "criteria": [c for c in row.readiness_checklist.split("; ") if c],
+            "development": row.development_actions,
+        }
+    return d
+
+def _ladder_card_height(steps):
+    """The fixed height (px) of the description-card region inside the
+    ladder frame: a wrap-model estimate of the LONGEST step's card, so
+    the scene plus the longest description fit without a scrollbar at
+    ordinary widths. The region scrolls internally if a narrow window
+    wraps the words further — the bars stay put either way. The
+    constants mirror the card CSS in LADDER_HTML (14px body text on a
+    20px line, the app's stat-card boxes, 15.5px block headings)."""
+    import math as _math
+    CPL = 132  # characters per line at the card's body size and width
+    def wl(text, cpl=CPL):
+        return max(1, _math.ceil(len(text) / cpl))
+    TOTAL_LINE = ("Total cost for this job: $0 a year. This is an estimate, worked out "
+                  "the same way as the Money View for Finance page: pay (plus the bonus "
+                  "aim, where this level can get one) with about another 32 cents per "
+                  "$1 added for benefits, payroll taxes and other employer costs.")
+    worst = 0
+    for d in steps:
+        h = 28 + 26                                    # card padding + title
+        h += wl(d["summary"]) * 20 + 6
+        if d["same_band"]:
+            h += 24
+        h += 28                                        # years-of-experience line
+        h += 76 + 8                                    # pay-range stat row
+        h += (104 if d["stock_note"] else 76)          # bonus / stock stat row
+        if d["bonus_stock_caption"]:
+            h += 24
+        h += wl(f"The work: {d['work']}  |  Decisions this person makes on their own: "
+                f"{d['decisions']}") * 20 + 10
+        h += 36 + 20                                   # cost heading + middle-pay line
+        if d["cost_bonus"]:
+            h += 20
+        h += wl(f"Benefits, payroll taxes and other employer costs: about another 32 "
+                f"cents for every $1 of pay — {d['cost_load']} on this job.") * 20
+        h += wl(TOTAL_LINE) * 20 + 8
+        h += wl(f"Skills needed: {d['skills']}") * 20
+        h += wl(f"Doing this job well looks like: {d['success']}") * 20 + 4
+        if d["next"]:
+            n = d["next"]
+            h += 36                                    # next-level heading
+            h += wl(f"Level {d['code']}: {n['this_resp']} Level {n['step']}: "
+                    f"{n['next_resp']}") * 20
+            h += 40                                    # years line + 'to move up' line
+            for c in n["criteria"]:
+                h += wl(c, CPL - 4) * 20
+            h += wl(f"Ways to build those skills and close the gap: "
+                    f"{n['development']}") * 20
+        worst = max(worst, h)
+    return int(worst * 1.08) + 20
+
+LADDER_HTML = r"""
+<style>
+  html, body { margin:0; padding:0; background:transparent;
+               font-family:Arial, sans-serif; color:#1f2a37; }
+  #ladder3d-scene { position:relative; width:100%; height:300px; cursor:pointer; }
+  #ladder3d-scene canvas { display:block; }
+  #ladder3d-fallback { position:absolute; top:0; left:0; right:0; z-index:2;
+    padding:18px 6px; color:#5a6b7d; font-size:15px; line-height:1.5; }
+  #ladder3d-card-region { margin-top:12px; overflow-y:auto; }
+  .ld-card { border:1px solid #b9d2ec; border-radius:10px; padding:14px 16px;
+             background:#ffffff; }
+  .ld-title { font-size:17px; font-weight:700; color:#14497e; line-height:22px;
+              margin:0 0 4px 0; }
+  .ld-line { font-size:14px; line-height:20px; margin:0 0 6px 0; }
+  .ld-years { margin-bottom:8px; }
+  .ld-stats { display:flex; gap:8px; margin:0 0 8px 0; }
+  .ld-stat { flex:1; border:1px solid #b9d2ec; border-radius:8px;
+             padding:10px 12px; height:76px; box-sizing:border-box; overflow:hidden;
+             background:#ffffff; }
+  .ld-stat.tall { height:104px; }
+  .ld-stat .lab { font-size:12.5px; line-height:16px; }
+  .ld-stat .val { font-size:19px; font-weight:600; line-height:25px; white-space:nowrap; }
+  .ld-stat .sub { font-size:12.5px; line-height:16px; color:#33475e; }
+  .ld-caption { font-size:12.5px; line-height:18px; color:#33475e; margin:0 0 6px 0; }
+  .ld-h { font-size:15.5px; font-weight:700; color:#14497e; line-height:22px;
+          margin:10px 0 4px 0; }
+  .ld-card ul { margin:0 0 6px 0; padding-left:20px; }
+  .ld-card li { font-size:14px; line-height:20px; }
+</style>
+<div id="ladder3d-scene" role="img" aria-label="Picture of the career ladder: one rising bar per level, and the height of each bar is the middle pay for that level in this kind of job. Level 5 has two bars at the same height, 5A Director and 5B Senior Director, because they share one pay range. Click a bar to light it up and read that step's job description in the card under the picture.">
+  <div id="ladder3d-fallback">The picture of the career ladder could not load on this device. In words: the levels rise step by step from Level 1 to Level 8, and the height of each step is the middle pay for that level. Level 5 has two steps — 5A Director and 5B Senior Director — and they stand at the same height because they share one pay range. The table just below shows every step's pay range in numbers.</div>
+</div>
+<div id="ladder3d-card-region" style="height:__CARDH__px"><div id="ladder3d-card"></div></div>
+<script>
+  window.LADDER_DATA = __DATA__;
+</script>
+<script>
+  // The description card: rendered by this plain script the moment the
+  // frame loads, from the same payload the scene reads — so the step
+  // on screen always has its description under the picture, whether
+  // or not the 3D scene itself can start on this device.
+  (function () {
+    var DATA = window.LADDER_DATA;
+    var byCode = {};
+    DATA.steps.forEach(function (s) { byCode[s.code] = s; });
+    var current = DATA.selected;
+    function esc(t) {
+      return String(t).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    }
+    function line(label, text) {
+      return '<p class="ld-line"><b>' + esc(label) + '</b> ' + esc(text) + '</p>';
+    }
+    function stat(label, value, sub, tall) {
+      return '<div class="ld-stat' + (tall ? ' tall' : '') + '"><div class="lab">'
+        + esc(label) + '</div><div class="val">' + esc(value) + '</div>'
+        + (sub ? '<div class="sub">' + esc(sub) + '</div>' : '') + '</div>';
+    }
+    function cardHTML(s) {
+      var h = '<div class="ld-card">';
+      h += '<div class="ld-title">' + esc(s.title) + '</div>';
+      h += '<p class="ld-line">' + esc(s.summary) + '</p>';
+      if (s.same_band) {
+        h += '<p class="ld-line"><b>Director and Senior Director sit in the same pay range.</b> Senior Directors usually sit in the top half of the range.</p>';
+      }
+      h += '<p class="ld-line ld-years"><b>Years of experience (a guide, not a rule):</b> ' + esc(s.experience) + '</p>';
+      h += '<div class="ld-stats">'
+        + stat('Low end of the pay range:', s.band_min)
+        + stat('Middle of the pay range:', s.band_mid)
+        + stat('Top end of the pay range:', s.band_max) + '</div>';
+      h += '<div class="ld-stats">'
+        + stat('Yearly bonus aim (% of base pay):', s.bonus)
+        + stat('Typical stock / ownership award for this level:', s.stock, s.stock_note, !!s.stock_note)
+        + '</div>';
+      if (s.bonus_stock_caption) {
+        h += '<p class="ld-caption">Bonuses start at Level 5. Stock awards start at Level 6, and are not guaranteed.</p>';
+      }
+      h += '<p class="ld-line"><b>The work:</b> ' + esc(s.work) + ' &nbsp;|&nbsp; <b>Decisions this person makes on their own:</b> ' + esc(s.decisions) + '</p>';
+      h += '<div class="ld-h">What this job really costs the company</div>';
+      h += line('Pay at the middle of the range:', s.cost_mid);
+      if (s.cost_bonus) {
+        h += line('Bonus aim (' + esc(s.cost_bonus_pct) + '% of pay):', s.cost_bonus);
+      }
+      h += '<p class="ld-line"><b>Benefits, payroll taxes and other employer costs:</b> about another 32 cents for every $1 of pay — ' + esc(s.cost_load) + ' on this job.</p>';
+      h += '<p class="ld-line"><b>Total cost for this job: ' + esc(s.cost_total) + ' a year.</b> This is an estimate, worked out the same way as the Money View for Finance page: pay (plus the bonus aim, where this level can get one) with about another 32 cents per $1 added for benefits, payroll taxes and other employer costs.</p>';
+      h += line('Skills needed:', s.skills);
+      h += line('Doing this job well looks like:', s.success);
+      if (s.next) {
+        var n = s.next;
+        h += '<div class="ld-h">What changes at the next level</div>';
+        h += '<p class="ld-line"><b>Level ' + esc(s.code) + ':</b> ' + esc(n.this_resp) + ' <b>Level ' + esc(n.step) + ':</b> ' + esc(n.next_resp) + '</p>';
+        h += '<p class="ld-line"><b>Years of experience (a guide, not a rule):</b> Level ' + esc(s.code) + ' is ' + esc(n.exp_this) + '; Level ' + esc(n.step) + ' is ' + esc(n.exp_next) + '.</p>';
+        h += '<p class="ld-line"><b>To move up to Level ' + esc(n.step) + ', a person needs to show:</b></p>';
+        h += '<ul>' + n.criteria.map(function (c) { return '<li>' + esc(c) + '</li>'; }).join('') + '</ul>';
+        h += line('Ways to build those skills and close the gap:', n.development);
+      }
+      return h + '</div>';
+    }
+    function showStep(code) {
+      if (!byCode[code]) return;
+      current = code;
+      document.getElementById('ladder3d-card').innerHTML = cardHTML(byCode[code]);
+      if (window.__ladderHighlight) window.__ladderHighlight(code);
+    }
+    window.__ladderShowStep = showStep;
+    window.__ladderCurrent = function () { return current; };
+    showStep(current);
+  })();
+</script>
+<script type="importmap">
+{"imports": {"three": "https://cdn.jsdelivr.net/npm/three@0.160.0/build/three.module.js"}}
+</script>
+<script type="module">
+  import * as THREE from 'three';
+  // The 3D scene: one rising bar per level, heights proportional to
+  // the step's middle pay, the Level 5 pair side by side at the same
+  // height in teal. The discipline is the one the app's proven 3D
+  // scenes follow: pixelRatio capped at 2, one directional + ambient
+  // light, no shadow maps, a delta-time loop from a clamped clock,
+  // nothing fitted or drawn until the container has a real size, and
+  // the fallback words stay visible until a first frame has drawn at
+  // a real size with the bars inside the camera's view. Clicking a
+  // bar (a drag is not a click: under 6px of pointer travel) lights
+  // it up — emissive glow and its label redrawn navy — and opens its
+  // description card via the plain script above.
+  var DATA = window.LADDER_DATA;
+  var BOX = document.getElementById('ladder3d-scene');
+  var FALLBACK = document.getElementById('ladder3d-fallback');
+  var REDUCED = !!(window.matchMedia &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+  try { if (!DATA) throw new Error('no ladder data'); init(); }
+  catch (e) { /* the fallback words stay visible */ }
+
+  function init() {
+    var renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
+    renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+    BOX.appendChild(renderer.domElement);
+    var scene = new THREE.Scene();
+    scene.add(new THREE.AmbientLight(0xffffff, 0.8));
+    var sun = new THREE.DirectionalLight(0xffffff, 0.85);
+    sun.position.set(6, 12, 9);
+    scene.add(sun);
+    var group = new THREE.Group();
+    scene.add(group);
+    var ground = new THREE.Mesh(
+      new THREE.PlaneGeometry(19.5, 5.2),
+      new THREE.MeshLambertMaterial({ color: 0xdfe9f4 }));
+    ground.rotation.x = -Math.PI / 2;
+    ground.position.y = -0.02;
+    group.add(ground);
+
+    var TOP = 4.0, SPACING = 1.75, FRONT = -0.30, SWAY_AMP = 0.10, SWAY_SPEED = 0.25;
+    var maxMid = Math.max.apply(null, DATA.steps.map(function (s) { return s.mid; }));
+    var LIGHT = new THREE.Color(0x8fc1ee), DARK = new THREE.Color(0x14497e),
+        TEAL = new THREE.Color(0x14b8a6);
+    function baseColor(i, s) {
+      if (s.label === 'L5A' || s.label === 'L5B') return TEAL.clone();
+      return LIGHT.clone().lerp(DARK, DATA.steps.length > 1 ? i / (DATA.steps.length - 1) : 0);
+    }
+    function makeLabel(s, selected) {
+      var cv = document.createElement('canvas');
+      cv.width = 512; cv.height = 256;
+      var ctx = cv.getContext('2d');
+      if (selected) { ctx.fillStyle = '#14497e'; ctx.strokeStyle = '#0b3d6b'; }
+      else { ctx.fillStyle = 'rgba(255,255,255,0.94)'; ctx.strokeStyle = '#9db8d2'; }
+      ctx.lineWidth = selected ? 10 : 6;
+      ctx.beginPath();
+      if (ctx.roundRect) ctx.roundRect(14, 14, 484, 228, 34); else ctx.rect(14, 14, 484, 228);
+      ctx.fill(); ctx.stroke();
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillStyle = selected ? '#ffffff' : '#12395e';
+      ctx.font = '700 108px Arial, sans-serif';
+      ctx.fillText(s.label, 256, 92);
+      ctx.font = (selected ? '700 ' : '400 ') + '74px Arial, sans-serif';
+      ctx.fillText(s.pay, 256, 182);
+      var tex = new THREE.CanvasTexture(cv);
+      tex.anisotropy = 4;
+      return tex;
+    }
+    var geo = new THREE.BoxGeometry(1.2, 1, 1.5);
+    geo.translate(0, 0.5, 0);
+    var bars = [], meshes = [];
+    DATA.steps.forEach(function (s, i) {
+      var mat = new THREE.MeshLambertMaterial({ color: baseColor(i, s) });
+      var mesh = new THREE.Mesh(geo, mat);
+      mesh.position.x = (i - (DATA.steps.length - 1) / 2) * SPACING;
+      mesh.userData.code = s.code;
+      group.add(mesh); meshes.push(mesh);
+      var smat = new THREE.SpriteMaterial({ map: makeLabel(s, s.code === DATA.selected),
+                                            transparent: true, depthTest: false });
+      var spr = new THREE.Sprite(smat);
+      spr.scale.set(1.9, 0.95, 1);
+      spr.renderOrder = 10;
+      spr.userData.code = s.code;
+      group.add(spr); meshes.push(spr);
+      bars.push({ step: s, mesh: mesh, mat: mat, spr: spr, smat: smat,
+                  x: mesh.position.x, h: Math.max(s.mid / maxMid, 0.02) * TOP,
+                  lift: s.label === 'L5B' ? 0.38 : 0 });
+    });
+    function setSelected(code) {
+      bars.forEach(function (b) {
+        var on = b.step.code === code;
+        b.mat.emissive.copy(b.mat.color);
+        b.mat.emissive.multiplyScalar(on ? 0.5 : 0.0);
+        var old = b.smat.map;
+        b.smat.map = makeLabel(b.step, on);
+        b.smat.needsUpdate = true;
+        if (old) old.dispose();
+      });
+      if (REDUCED) drawStatic();
+    }
+    window.__ladderHighlight = setSelected;
+
+    // The camera is fitted from the bars' bounding box at their final
+    // extents (labels included), never from payload numbers alone.
+    var halfSpan = (DATA.steps.length - 1) / 2 * SPACING + 0.9;
+    var barBox = new THREE.Box3(
+      new THREE.Vector3(-halfSpan, 0, -1), new THREE.Vector3(halfSpan, TOP + 1.6, 1));
+    var camera = new THREE.PerspectiveCamera(38, 1, 0.1, 400);
+    function fitCamera() {
+      var w = BOX.clientWidth, h = BOX.clientHeight;
+      if (!w || !h) return false;
+      camera.aspect = w / h;
+      var halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      var size = barBox.getSize(new THREE.Vector3());
+      var centre = barBox.getCenter(new THREE.Vector3());
+      var need = Math.max((size.x / 2 + 0.8) / (halfTan * camera.aspect),
+                          (size.y / 2 + 0.9) / halfTan);
+      var dist = Math.max(need, 9);
+      camera.position.set(centre.x + dist * 0.16, centre.y + dist * 0.42,
+                          centre.z + dist * 0.89);
+      camera.lookAt(centre.x, centre.y, centre.z);
+      camera.updateProjectionMatrix();
+      return true;
+    }
+    var lastW = 0, lastH = 0;
+    function ensureSize() {
+      var w = BOX.clientWidth, h = BOX.clientHeight;
+      if (!w || !h) return false;
+      if (w !== lastW || h !== lastH) {
+        renderer.setSize(w, h);
+        fitCamera();
+        lastW = w; lastH = h;
+      }
+      return true;
+    }
+    if ('ResizeObserver' in window) {
+      new ResizeObserver(function () { ensureSize(); if (REDUCED) drawStatic(); }).observe(BOX);
+    }
+    window.addEventListener('resize', function () { ensureSize(); if (REDUCED) drawStatic(); });
+
+    function onScreen() {
+      var r = BOX.getBoundingClientRect();
+      return r.width > 0 && r.bottom > 0 && r.top < (window.innerHeight || 0);
+    }
+    function barsVisible() {
+      camera.updateMatrixWorld();
+      var frustum = new THREE.Frustum();
+      frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(
+        camera.projectionMatrix, camera.matrixWorldInverse));
+      return frustum.intersectsBox(barBox);
+    }
+    function place(t) {
+      bars.forEach(function (b, i) {
+        var p = REDUCED ? 1 : Math.min(Math.max((t - i * 0.13) / 0.9, 0), 1);
+        var e = 1 - Math.pow(1 - p, 3);
+        b.mesh.scale.y = Math.max(b.h * e, 0.001);
+        b.spr.position.set(b.x, b.h * e + 0.72 + b.lift, 0);
+        b.smat.opacity = e;
+      });
+      group.rotation.y = REDUCED ? FRONT
+        : FRONT + Math.sin(t * SWAY_SPEED) * SWAY_AMP;
+    }
+    var firstFrame = false;
+    function draw(t) {
+      if (!ensureSize()) return false;
+      place(t);
+      renderer.render(scene, camera);
+      if (!firstFrame) {
+        firstFrame = true;
+        if (barsVisible()) {
+          FALLBACK.style.display = 'none';
+          window.__ladderSceneOK = true;
+        }
+      }
+      return true;
+    }
+    function drawStatic() { draw(99); }
+    setSelected(DATA.selected);
+    if (REDUCED) {
+      drawStatic();
+    } else {
+      var clock = new THREE.Clock();
+      var elapsed = 0;
+      (function tick() {
+        requestAnimationFrame(tick);
+        var dt = Math.min(clock.getDelta(), 0.05);
+        if (!onScreen()) return;
+        elapsed += dt;
+        draw(elapsed);
+      })();
+    }
+
+    // Clicking a bar: a drag is not a click (under 6px of travel).
+    var raycaster = new THREE.Raycaster();
+    function pick(ev) {
+      var rect = renderer.domElement.getBoundingClientRect();
+      if (!rect.width || !rect.height) return null;
+      var nd = new THREE.Vector2(
+        ((ev.clientX - rect.left) / rect.width) * 2 - 1,
+        -((ev.clientY - rect.top) / rect.height) * 2 + 1);
+      raycaster.setFromCamera(nd, camera);
+      var hits = raycaster.intersectObjects(meshes);
+      return hits.length ? hits[0].object.userData.code : null;
+    }
+    var downX = null, downY = null;
+    renderer.domElement.addEventListener('pointerdown', function (ev) {
+      downX = ev.clientX; downY = ev.clientY;
+    });
+    renderer.domElement.addEventListener('pointerup', function (ev) {
+      if (downX !== null && Math.hypot(ev.clientX - downX, ev.clientY - downY) > 6) return;
+      var code = pick(ev);
+      if (!code) return;
+      if (window.__ladderShowStep) window.__ladderShowStep(code);
+      else setSelected(code);
+    });
+    renderer.domElement.addEventListener('pointermove', function (ev) {
+      renderer.domElement.style.cursor = pick(ev) ? 'pointer' : '';
+    });
+  }
+</script>
+"""
+
+def career_ladder_3d(fam, selected="3"):
+    """The Jobs page's career ladder, as ONE inline component (see the
+    note above LADDER_HTML): nine bars for the selected job family,
+    heights proportional to each step's band middle pay from the same
+    architecture table the page's titles table displays, the Level 5
+    pair side by side at the same height in teal. The component opens
+    on the selected step (Level 3 unless the caller says otherwise):
+    that bar is lit and its full job description — the description the
+    page used to draw as a Streamlit block — sits in the card directly
+    under the bars. Clicking another bar lights it up and swaps the
+    card to that step. If the 3D scene cannot start on a device, the
+    reader gets plain fallback words in the picture's place and the
+    card still shows the selected step — never a black box."""
+    rows = arch[arch.family == fam].set_index("step")
+    steps = [_ladder_step_payload(rows, s) for s in LADDER_ORDER]
+    payload = {"family": fam, "selected": selected, "steps": steps}
+    st.session_state.setdefault("_viz_data", {})["careerLadder"] = payload
+    card_h = _ladder_card_height(steps)
+    html = (LADDER_HTML
+            .replace("__DATA__", json.dumps(payload).replace("</", "<\\/"))
+            .replace("__CARDH__", str(card_h)))
+    components.html(html, height=LADDER_SCENE_H + 12 + card_h + 10)
+
 
 def stat_card(col, label, value, sub=""):
     """A headline number card: every number sits whole on one line — it is
@@ -2022,12 +2467,6 @@ def _how_we_work_section():
     st.write("This is a general summary, not legal advice — ask a lawyer to check the current law for every place you employ people.")
     st.caption("Where the ideas came from (methods only, rebuilt in our own words, except for the projects marked MIT, which allow re-use): Comp Decoder, Comparator (MIT), Tanzil-Ali-Rizvi pay-equity-audit, jeremyboyd pay_equity, JoeAbad salary-benchmarking (MIT). Every number in the built-in example comes from the example staff list.")
 def page_jobs():
-    # A bar clicked in the 3D ladder parks its step here (see
-    # career_ladder_3d): apply it to the level slider's state BEFORE the
-    # slider is drawn, so the description below shows the clicked step.
-    _pending_step = st.session_state.pop("_pending_jobs_step", None)
-    if _pending_step in ("1", "2", "3", "4", "5A", "5B", "6", "7", "8"):
-        st.session_state["jobs_step"] = _pending_step
     hero("Every job has a level, an open pay range, and a written path to the next level — the same standard for everyone, and the pay bands live on this page only.",
          [("Steps in every ladder:", "9"),
           ("Kinds of job:", f"{len(FAMILIES)}"),
@@ -2039,70 +2478,9 @@ def page_jobs():
     st.write("Pick a kind of job and a step.")
     fam=st.selectbox("Kind of job (job family)", list(FAMILIES))
     _steps=["1","2","3","4","5A","5B","6","7","8"]
-    step=st.select_slider("Level (1 = entry level, 8 = top executive level; Level 5 has two steps: 5A Director, then 5B Senior Director)", options=_steps, value="3", key="jobs_step")
-    st.write("Only Level 5 has two steps: 5A Director and 5B Senior Director. Every other level has one step.")
-    row=arch[(arch.family==fam)&(arch["step"]==step)].iloc[0]
-    st.write(f"**{row.title_example} (Level {step})** — {row.jd_summary}")
-    if step in ("5A","5B"):
-        st.write("**Director and Senior Director sit in the same pay range.** Senior Directors usually sit in the top half of the range.")
-    st.write(f"**Years of experience (a guide, not a rule):** {row.experience_guide}")
-    cc=st.columns(3); stat_card(cc[0], "Low end of the pay range:",fmt(row.band_min)); stat_card(cc[1], "Middle of the pay range:",fmt(row.band_mid)); stat_card(cc[2], "Top end of the pay range:",fmt(row.band_max))
-    cc2=st.columns(2)
-    stat_card(cc2[0], "Yearly bonus aim (% of base pay):",f"{row.bonus_target_pct}%" if row.bonus_target_pct else "None — starts at Level 5")
-    if row.level>=6:
-        stat_card(cc2[1], "Typical stock / ownership award for this level:",f"{fmt(row.equity_guideline_low)} – {fmt(row.equity_guideline_high)}","Stock awards are not guaranteed — some people at this level get one and some do not.")
-    else:
-        stat_card(cc2[1], "Typical stock / ownership award for this level:","None — starts at Level 6")
-    if not row.bonus_target_pct or row.level<6:
-        st.caption("Bonuses start at Level 5. Stock awards start at Level 6, and are not guaranteed.")
-    st.write(f"**The work:** {row.responsibilities}  |  **Decisions this person makes on their own:** {row.decisions_owned}")
-    st.markdown("#### What this job really costs the company")
-    _bonus_amt = row.band_mid*row.bonus_target_pct/100 if row.bonus_target_pct else 0
-    _pay_total = row.band_mid + _bonus_amt
-    _load_amt = _pay_total*(LOAD_FACTOR-1)
-    _total_cost = _pay_total*LOAD_FACTOR
-    st.write(f"**Pay at the middle of the range:** {fmt(row.band_mid)}")
-    if row.bonus_target_pct:
-        st.write(f"**Bonus aim ({row.bonus_target_pct}% of pay):** {fmt(_bonus_amt)}")
-    st.write(f"**Benefits, payroll taxes and other employer costs:** about another 32 cents for every $1 of pay — {fmt(_load_amt)} on this job.")
-    st.write(f"**Total cost for this job: {fmt(_total_cost)} a year.** This is an estimate, worked out the same way as the Money View for Finance page: pay (plus the bonus aim, where this level can get one) with about another 32 cents per $1 added for benefits, payroll taxes and other employer costs.")
-    st.write(f"**Skills needed:** {row.skills}"); st.write(f"**Doing this job well looks like:** {row.success_looks_like}")
-    if step!="8":
-        nxt_step=_steps[_steps.index(step)+1]
-        nxt=arch[(arch.family==fam)&(arch["step"]==nxt_step)].iloc[0]
-        st.markdown("#### What changes at the next level")
-        st.write(f"**Level {step}:** {row.responsibilities} **Level {nxt_step}:** {nxt.responsibilities}")
-        st.write(f"**Years of experience (a guide, not a rule):** Level {step} is {row.experience_guide}; Level {nxt_step} is {nxt.experience_guide}.")
-        st.write(f"**To move up to Level {nxt_step}, a person needs to show:**")
-        for _crit in row.readiness_checklist.split("; "):
-            st.markdown(f"- {_crit}")
-        st.write(f"**Ways to build those skills and close the gap:** {row.development_actions}")
     st.markdown("#### The career ladder")
     career_ladder_3d(fam)
-    st.caption("Each step is one level, and the height of a step is the middle pay for that level in this kind of job. "
-               "Level 5 has two steps next to each other — 5A Director and 5B Senior Director — and they stand at the same height, "
-               "because they share one pay range. The steps rise into place, then the ladder turns slowly so you can see it from every side. "
-               "Click a bar in the picture — or a step box below — and that bar lights up and the job description above the ladder switches to that step.")
-    st.write("**Jump the job description to a step:**")
-    def _set_jobs_step(s):
-        st.session_state["jobs_step"] = s
-    # One row of small click boxes, one under each bar, labelled with the
-    # short step names only. The box for the step on screen is drawn as
-    # the primary button and recoloured bright blue by the style block
-    # below, so the selected box is visibly lit, like its bar.
-    _sel_step = st.session_state.get("jobs_step", "3")
-    st.markdown("<style>"
-                + ", ".join(f".st-key-ladder_step_{s} button" for s in _steps)
-                + "{font-weight:700 !important; padding:0.35rem 0.1rem !important;}"
-                + ", ".join(f".st-key-ladder_step_{s} [data-testid=\"stBaseButton-primary\"]" for s in _steps)
-                + "{background:#0b5ed7 !important; border-color:#0b5ed7 !important; color:#ffffff !important; font-weight:800 !important;}"
-                + "</style>", unsafe_allow_html=True)
-    _step_cols = st.columns(len(_steps))
-    for _sc, _ss in zip(_step_cols, _steps):
-        _sc.button(f"L{_ss}" if not _ss.startswith("5") else _ss,
-                   key=f"ladder_step_{_ss}", on_click=_set_jobs_step, args=(_ss,),
-                   type=("primary" if _sel_step == _ss else "secondary"),
-                   use_container_width=True)
+    st.caption("Click a bar in the picture — that bar lights up and its job description opens right under the ladder.")
     st.markdown(f"#### Job titles in {fam}")
     st.write("Every step in this department, with the years of experience that usually go with it and the pay range for the step. These ranges use one standard place (Remote US) so the steps can be compared fairly; each person's own range uses the place where they work.")
     _step_order_tbl = {s: i for i, s in enumerate(_steps)}
