@@ -605,10 +605,10 @@ def bands_box():
      "<h4>How the pay bands were built — and where they came from</h4>"
      "<ul>"
      "<li><strong>Each kind of job has its own starting middle pay at Level 1</strong> — the starting middle differs by kind of job, because the outside market pays differently for different work. Operations starts at <strong>$42,000</strong>; Engineering &amp; Tech starts at <strong>$52,500</strong>.</li>"
-     "<li><strong>The middle pay grows by \u00d71.27 for each level up</strong> — the same step on every ladder.</li>"
+     "<li><strong>The middle pay grows by \u00d71.27 for each level up</strong> — the same rise on every ladder.</li>"
      "<li><strong>Then the middle is adjusted for the location</strong> — New York is \u00d71.25, because pay there has to stretch further.</li>"
      "<li><strong>The range is the middle \u221215% to +15%</strong> — the low end is 85% of the middle and the top end is 115%, the same rule for every job.</li>"
-     "<li><strong>Every ladder has 9 steps:</strong> Levels 1\u20134, then 5A and 5B (the two Director steps, sharing one range), then Levels 6\u20138.</li>"
+     "<li><strong>Every ladder has 9 levels:</strong> Levels 1\u20134, then 5A and 5B (the two Director levels, sharing one range), then Levels 6\u20138.</li>"
      "<li><strong>Honest note:</strong> these bands were built by that formula — they were not bought from a salary survey, and they do not come from one. In use, the starting middles are set from survey data and this same shape is kept.</li>"
      "</ul>"
      "</div>", unsafe_allow_html=True)
@@ -1442,7 +1442,10 @@ function(data, root, reduced, d3) {
     .attr('stroke', '#9db2c6').attr('stroke-width', 1);
   var barEls = [], labEls = [], hitRows = [];
   function detail(r) {
-    return r.label + ': gap ' + r.gap.toFixed(1) + '% \u2014 labeled \u2018' + r.action +
+    var group = r.everyone
+      ? r.family + ' \u2014 everyone at Level ' + r.level + ' in ' + r.family
+      : r.label;
+    return group + ': gap ' + r.gap.toFixed(1) + '% \u2014 labeled \u2018' + r.action +
       '\u2019 \u2014 ' + r.people + ' people in the group.';
   }
   rows.forEach(function(r, i) {
@@ -1999,7 +2002,8 @@ LADDER_HTML = r"""
     padding:18px 6px; color:#5a6b7d; font-size:15px; line-height:1.5; }
   #ladder3d-card-region { margin-top:12px; }
   .ld-card { border:1px solid #b9d2ec; border-radius:10px; padding:14px 16px;
-             background:#ffffff; }
+             background:#ffffff; height:__CARDH__px; box-sizing:border-box;
+             overflow-y:auto; }
   .ld-title { font-size:17px; font-weight:700; color:#14497e; line-height:22px;
               margin:0 0 4px 0; }
   .ld-line { font-size:14px; line-height:20px; margin:0 0 6px 0; }
@@ -2018,8 +2022,8 @@ LADDER_HTML = r"""
   .ld-card ul { margin:0 0 6px 0; padding-left:20px; }
   .ld-card li { font-size:14px; line-height:20px; }
 </style>
-<div id="ladder3d-scene" role="img" aria-label="Picture of the career ladder: one rising bar per level, and the height of each bar is the middle pay for that level in this kind of job. Level 5 has two bars at the same height, 5A Director and 5B Senior Director, because they share one pay range. Click a bar to light it up and read that step's job description in the card under the picture.">
-  <div id="ladder3d-fallback">The picture of the career ladder could not load on this device. In words: the levels rise step by step from Level 1 to Level 8, and the height of each step is the middle pay for that level. Level 5 has two steps — 5A Director and 5B Senior Director — and they stand at the same height because they share one pay range. The table just below shows every step's pay range in numbers.</div>
+<div id="ladder3d-scene" role="img" aria-label="Picture of the career ladder: one rising bar per level, and the height of each bar is the middle pay for that level in this kind of job. Level 5 has two bars at the same height, 5A Director and 5B Senior Director, because they share one pay range. Click a bar to light it up and read that level's job description in the card under the picture.">
+  <div id="ladder3d-fallback">The picture of the career ladder could not load on this device. In words: the levels rise one by one from Level 1 to Level 8, and the height of each level is the middle pay for that level. Level 5 has two levels — 5A Director and 5B Senior Director — and they stand at the same height because they share one pay range. The table just below shows every level's pay range in numbers.</div>
 </div>
 <div id="ladder3d-card-region"><div id="ladder3d-card"></div></div>
 <script>
@@ -2088,27 +2092,17 @@ LADDER_HTML = r"""
       }
       return h + '</div>';
     }
-    function fitFrame() {
-      // The frame fits the card actually on screen: the scene, the
-      // gap, and this step's card — no fixed allowance for the
-      // longest card, so no dead space sits under a shorter card
-      // before the page's next line.
-      var region = document.getElementById('ladder3d-card-region');
-      var scene = document.getElementById('ladder3d-scene');
-      if (!region || !scene || !window.parent) return;
-      var h = scene.offsetHeight + 12 + region.offsetHeight + 14;
-      window.parent.postMessage({ type: 'streamlit:setFrameHeight', height: h }, '*');
-    }
+    // The frame NEVER resizes: the card carries a fixed height in
+    // its CSS (the longest level's card, worked out on the Python
+    // side), the same for every level, so the component's content
+    // always fills its declared frame exactly — scene, the 12px
+    // gap, the card — and the page's next line follows at the normal
+    // spacing, with no dead space under any level's card.
     function showStep(code) {
       if (!byCode[code]) return;
       current = code;
       document.getElementById('ladder3d-card').innerHTML = cardHTML(byCode[code]);
       if (window.__ladderHighlight) window.__ladderHighlight(code);
-      fitFrame();
-    }
-    if (window.addEventListener) {
-      window.addEventListener('load', fitFrame);
-      window.addEventListener('resize', fitFrame);
     }
     window.__ladderShowStep = showStep;
     window.__ladderCurrent = function () { return current; };
@@ -2392,7 +2386,7 @@ def career_ladder_3d(fam, selected="3"):
     html = (LADDER_HTML
             .replace("__DATA__", json.dumps(payload).replace("</", "<\\/"))
             .replace("__CARDH__", str(card_h)))
-    components.html(html, height=LADDER_SCENE_H + 12 + card_h + 10)
+    components.html(html, height=LADDER_SCENE_H + 12 + card_h)
 
 
 def stat_card(col, label, value, sub=""):
@@ -2643,6 +2637,7 @@ def _your_numbers_panel():
         _word = {"Adjust": "Fix the pay", "Justify": "Write down the reason", "Explained": "Explained"}
         _col = {"Fix the pay": "#b1611a", "Write down the reason": "#96702a", "Explained": "#66788d"}
         _rows = [{"label": f"{r.family} \u2014 Level {int(r.level)}", "gap": float(r.gap_pct),
+                  "family": r.family, "level": int(r.level), "everyone": True,
                   "action": _word[r.action], "color": _col[_word[r.action]],
                   "people": int(r.n_female) + int(r.n_male)} for r in _tri.head(30).itertuples()]
         _cells = gender_flag_cells()
@@ -2795,6 +2790,10 @@ def page_overview():
     st.markdown("**The pay ranges behind that last bullet live on the Jobs, Levels & Career Paths page — the button below takes you straight to them. ↓**")
     st.button("See the pay bands \u2192", key="bands_link_btn", on_click=_go_to,
               args=("2. Jobs, Levels & Career Paths",))
+    trail=pd.DataFrame([{"What we could do":"Put aside the money to fix pay","Numbers behind it":f"Cost to fix {fmt(M['cost_to_fix'])}","Where it stands":"Waiting for a person to decide"},
+                        {"What we could do":"Look again at the groups labeled 'Fix the pay'","Numbers behind it":f"{len(M['triage'])} groups with a gap of 5% or bigger","Where it stands":"Waiting for a person to decide"},
+                        {"What we could do":"Look at how promotion into level 6 and above is decided","Numbers behind it":f"Women {M['promo_female']:.1f}% vs men {M['promo_male']:.1f}% in level 6+ jobs","Where it stands":"Waiting for a person to decide"}])
+    st.dataframe(trail, use_container_width=True)
     st.markdown("#### The gap in one picture")
     st.caption("Click on each bar to find the exact amount — the answer shows in the box in the chart.")
     st.caption("In words: the picture shows the gap in three parts — where it starts, the part fair reasons explain, and the part left over.")
@@ -2871,11 +2870,6 @@ def _how_we_work_section():
     _law_show = pd.DataFrame(LOCATION_LAWS, columns=["Place","Pay range in job adverts?","Pay data reporting?","What it means for us"])
     st.dataframe(_law_show, use_container_width=True, hide_index=True)
     st.write("This is a general summary, not legal advice — ask a lawyer to check the current law for every place you employ people.")
-    trail=pd.DataFrame([{"What we could do":"Put aside the money to fix pay","Numbers behind it":f"Cost to fix {fmt(M['cost_to_fix'])}","Where it stands":"Waiting for a person to decide"},
-                        {"What we could do":"Look again at the groups labeled 'Fix the pay'","Numbers behind it":f"{len(M['triage'])} groups with a gap of 5% or bigger","Where it stands":"Waiting for a person to decide"},
-                        {"What we could do":"Look at how promotion into level 6 and above is decided","Numbers behind it":f"Women {M['promo_female']:.1f}% vs men {M['promo_male']:.1f}% in level 6+ jobs","Where it stands":"Waiting for a person to decide"}])
-    st.dataframe(trail, use_container_width=True)
-    st.caption("Where the ideas came from (methods only, rebuilt in our own words, except for the projects marked MIT, which allow re-use): Comp Decoder, Comparator (MIT), Tanzil-Ali-Rizvi pay-equity-audit, jeremyboyd pay_equity, JoeAbad salary-benchmarking (MIT). Every number here comes from the staff list the app is running on.")
 def page_jobs():
     # No hero strip on this page (Melissa, second review): the stat
     # cards that used to sit here ("Steps in every ladder: 9",
@@ -2883,8 +2877,7 @@ def page_jobs():
     # start at: Level 6") are removed — the page opens with the bands
     # box and its explanation lines.
     bands_box()
-    st.write("What you're doing here: looking at the pay bands and levels for each kind of job — what each step pays, what the work looks like, and what it takes to reach the next step.")
-    st.write("Pick a kind of job and a step.")
+    st.write("Pick a kind of job. Then click a level in the ladder to see what it pays, what the work looks like, and what it takes to reach the next level.")
     fam=st.selectbox("Kind of job (job family)", list(FAMILIES) + ["Whole company"])
     _steps=["1","2","3","4","5A","5B","6","7","8"]
     st.markdown("#### The career ladder")
@@ -2897,20 +2890,20 @@ def page_jobs():
     _step_order_tbl = {s: i for i, s in enumerate(_steps)}
     if fam == "Whole company":
         st.markdown("#### Job titles in the whole company")
-        st.write("Every step in every kind of job, with the years of experience that usually go with it and the pay range for the step. These ranges use one standard location (Remote US) so the steps can be compared fairly; each person's own range uses the location where they work.")
+        st.write("Every level in every kind of job, with the years of experience that usually go with it and the pay range for the level. These ranges use one standard location (Remote US) so the levels can be compared fairly; each person's own range uses the location where they work.")
         _all_table = arch.assign(_so=arch["step"].map(_step_order_tbl)).sort_values(["family", "_so"])
         titles_table = pd.DataFrame({
             "Kind of job": [r.family for r in _all_table.itertuples()],
-            "Step": [f"Level {r.step}" for r in _all_table.itertuples()],
+            "Level": [f"Level {r.step}" for r in _all_table.itertuples()],
             "Job title": [r.title_example for r in _all_table.itertuples()],
             "Years of experience (a guide, not a rule)": [r.experience_guide for r in _all_table.itertuples()],
             "Pay range (low \u2013 top)": [f"{fmt(r.band_min)} \u2013 {fmt(r.band_max)}" for r in _all_table.itertuples()]})
     else:
         st.markdown(f"#### Job titles in {fam}")
-        st.write("Every step in this department, with the years of experience that usually go with it and the pay range for the step. These ranges use one standard location (Remote US) so the steps can be compared fairly; each person's own range uses the location where they work.")
+        st.write("Every level in this department, with the years of experience that usually go with it and the pay range for the level. These ranges use one standard location (Remote US) so the levels can be compared fairly; each person's own range uses the location where they work.")
         _fam_table = arch[arch.family==fam].sort_values("step", key=lambda col: col.map(_step_order_tbl))
         titles_table = pd.DataFrame({
-            "Step": [f"Level {r.step}" for r in _fam_table.itertuples()],
+            "Level": [f"Level {r.step}" for r in _fam_table.itertuples()],
             "Job title": [r.title_example for r in _fam_table.itertuples()],
             "Years of experience (a guide, not a rule)": [r.experience_guide for r in _fam_table.itertuples()],
             "Pay range (low \u2013 top)": [f"{fmt(r.band_min)} \u2013 {fmt(r.band_max)}" for r in _fam_table.itertuples()]})
@@ -2947,7 +2940,7 @@ def page_jobs():
     with st.expander("The check reads — how we got here in the jobs and pay bands"):
         st.markdown(
          "The steps below are the method — what the check does for any company. The figures in them are the ones from this check.\n"
-         "1. **Start with the middle pay for a level.** Level 1 starts from a set amount, and the middle pay grows by the same step (times 1.27) for each level up to Level 8.\n"
+         "1. **Start with the middle pay for a level.** Level 1 starts from a set amount, and the middle pay grows by the same rise (times 1.27) for each level up to Level 8.\n"
          "2. **Adjust for the kind of job and the location.** Some kinds of work pay more in the outside market, and some places cost more to live in, so the middle pay is raised or lowered by a set percentage for the kind of job and for the location. The ranges on this page use one standard location (Remote US) so levels can be compared fairly; each person's own range uses the location where they work.\n"
          "3. **Build the range around the middle.** The low end is 85% of the middle and the top end is 115% of the middle — the same rule for every job, so no range is set on its own.\n"
          "4. **Add the level's bonus and stock, where the level is eligible.** Bonuses start at Level 5 — levels 1–4 are not eligible for a bonus. Stock awards start at Level 6, and they are not guaranteed: some people at Level 6 and above get one and some do not. The bonus aim (as a % of base pay) and the stock award range are set by level in one table — higher levels get a bigger share of their pay from bonus and stock.\n"
@@ -2961,6 +2954,87 @@ def page_fairpay():
           ("Groups where the leftover pay gap is 5% or bigger:", f"{len(M['triage'])}"),
           ("Cost to fix:", fmt(M["cost_to_fix"])),
           ("People paid inside their range:", f"{M['pct_in_band']:.1f}%")])
+    # The numbers the check-reads text below cites are shown here
+    # first, as results a reader can see and click — the gap as a
+    # picture, the range position as figures with the split, and
+    # overtime and stock as paired comparisons — all from the active
+    # dataset, so an uploaded file moves every one of them.
+    st.markdown("#### The gap in one picture")
+    st.caption("Click on each bar to find the exact amount — the answer shows in the box in the chart.")
+    st.caption("In words: the picture shows the gap in three parts — where it starts, the part fair reasons explain, and the part left over.")
+    if float(M['adjusted_gap_pct']) < 0:
+        st.caption(f"In words: the {float(M['adjusted_gap_pct']):.1f}% left over runs the other way — after the fair reasons, women are paid more than men on this measure, by {abs(float(M['adjusted_gap_pct'])):.1f}%. There is nothing to fix on this measure.")
+    _fp_start = float(M['raw_gap_pct'])
+    _fp_explained = float(M['explained_pct'])
+    _fp_left = float(M['adjusted_gap_pct'])
+    _fp_steps = [
+        {"label": "Starting gap", "kind": "total", "start": 0.0, "end": _fp_start,
+         "color": "#2563eb", "vlabel": f"{_fp_start:.1f}%",
+         "meaning": f"The starting gap: men's middle pay ({fmt(M['median_base_male'])}) against women's middle pay ({fmt(M['median_base_female'])}) — {_fp_start:.1f}%, before anything is accounted for."},
+        {"label": "Explained by fair reasons", "kind": "float", "start": _fp_left, "end": _fp_start,
+         "color": "#6b95c3", "vlabel": f"\u2212{_fp_explained:.1f} points",
+         "meaning": f"Explained by fair reasons: kind of job, level, location, time in the job, and performance account for {_fp_explained:.1f} points of the starting gap."},
+        {"label": "Left over", "kind": "total", "start": 0.0, "end": _fp_left,
+         "color": "#b1611a", "vlabel": f"{_fp_left:.1f}%",
+         "note": (["Nothing to fix", "on this measure"] if _fp_left < 0
+                  else ["Fixing this part costs", fmt(M["cost_to_fix"])]),
+         "meaning": (f"Left over: {_fp_left:.1f}% — the leftover runs the other way: after the fair reasons, women are paid more than men on this measure, by {abs(_fp_left):.1f}%. There is nothing to fix on this measure."
+                     if _fp_left < 0 else
+                     f"Left over: {_fp_left:.1f}% that no fair reason we checked explains. Fixing this part costs {fmt(M['cost_to_fix'])}.")},
+    ]
+    if _fp_left < 0:
+        _fp_aria = (f"Waterfall chart. The starting pay gap is {_fp_start:.1f}%. Fair reasons explain {_fp_explained:.1f} points of it. "
+                    f"The {_fp_left:.1f}% left over runs the other way — after the fair reasons, women are paid more than men on this measure, by {abs(_fp_left):.1f}%. There is nothing to fix on this measure.")
+    else:
+        _fp_aria = (f"Waterfall chart. The starting pay gap is {_fp_start:.1f}%. Fair reasons explain {_fp_explained:.1f} points of it. "
+                    f"A gap of {_fp_left:.1f}% is left over, and fixing that part costs {fmt(M['cost_to_fix'])}.")
+    d3_component("gapWaterfall", {"steps": _fp_steps, "aria": _fp_aria}, WATERFALL_JS, height=440, aria_label=_fp_aria)
+    st.markdown("#### Where people sit against their pay range")
+    _rg_total = len(df)
+    _rg_below = int(M['below_min_n']); _rg_above = int(M['above_max_n'])
+    _rg_inside = _rg_total - _rg_below - _rg_above
+    _rg_cols = st.columns(3)
+    stat_card(_rg_cols[0], "Below the low end of their range:", f"{_rg_below} people")
+    stat_card(_rg_cols[1], "Inside their range:", f"{M['pct_in_band']:.1f}%")
+    stat_card(_rg_cols[2], "Above the top end of their range:", f"{_rg_above} people")
+    _rg_below_pct = (_rg_below / _rg_total * 100) if _rg_total else 0.0
+    _rg_above_pct = (_rg_above / _rg_total * 100) if _rg_total else 0.0
+    _rg_inside_pct = max(0.0, 100.0 - _rg_below_pct - _rg_above_pct)
+    st.markdown(
+        f'<div style="display:flex; width:100%; height:26px; border-radius:6px; overflow:hidden; margin:2px 0 4px 0;">'
+        f'<div style="width:{_rg_below_pct:.2f}%; background:#b1611a;"></div>'
+        f'<div style="width:{_rg_inside_pct:.2f}%; background:#14497e;"></div>'
+        f'<div style="width:{_rg_above_pct:.2f}%; background:#66788d;"></div></div>'
+        f'<div style="font-size:13.5px; color:#33475e;">Below the low end: {_rg_below:,} people ({_rg_below_pct:.1f}%) · '
+        f'Inside their range: {_rg_inside:,} people ({M["pct_in_band"]:.1f}%) · '
+        f'Above the top end: {_rg_above:,} people ({_rg_above_pct:.1f}%)</div>',
+        unsafe_allow_html=True)
+    st.markdown("#### The rest of pay: overtime and stock awards")
+    def _fp_pair(title, men_val, men_txt, women_val, women_txt):
+        def _fv(x):
+            try:
+                x = float(x)
+            except (TypeError, ValueError):
+                return 0.0
+            return 0.0 if x != x else x
+        _top = max(_fv(men_val), _fv(women_val)) or 1.0
+        _row = ('<div style="display:flex; align-items:center; gap:8px; margin:0 0 6px 0;">'
+                '<div style="width:52px; font-size:13.5px; color:#33475e;">{lab}</div>'
+                '<div style="flex:1; background:#eef4fb; border-radius:5px; height:20px;">'
+                '<div style="width:{w:.1f}%; background:{c}; height:20px; border-radius:5px;"></div></div>'
+                '<div style="width:86px; font-size:14px; font-weight:600;">{t}</div></div>')
+        return (f'<div style="font-size:14.5px; font-weight:600; color:#14497e; margin:0 0 6px 0;">{title}</div>'
+                + _row.format(lab="Men", w=_fv(men_val) / _top * 100, c="#14497e", t=men_txt)
+                + _row.format(lab="Women", w=_fv(women_val) / _top * 100, c="#6b95c3", t=women_txt))
+    _fp_pair_cols = st.columns(2)
+    _fp_pair_cols[0].markdown(_fp_pair(
+        "Overtime in levels 1\u20134, as a share of base pay",
+        M['overtime_pct_male'], f"{M['overtime_pct_male']:.1f}%",
+        M['overtime_pct_female'], f"{M['overtime_pct_female']:.1f}%"), unsafe_allow_html=True)
+    _fp_pair_cols[1].markdown(_fp_pair(
+        "Middle stock award, level 6 and above",
+        M['equity_median_male'], fmt(M['equity_median_male']),
+        M['equity_median_female'], fmt(M['equity_median_female'])), unsafe_allow_html=True)
     _read_line = (f"The check reads: raw gap (nothing accounted for) {M['raw_gap_pct']:.1f}% → the part explained by kind of job, level, location, time in the job, and performance: {M['explained_pct']:.1f} points → **the gap left over, which those fair reasons do not explain: {M['adjusted_gap_pct']:.1f}%** (for women; for non-binary staff: {M['adjusted_gap_nb_pct']:.1f}% — that group is small, so this number is less certain). How the check works: a standard math check (called regression) that compares people in the same kind of job, at the same level, in the same location. Gender is used only to check for fairness here — never to set anyone's pay.")
     if M['adjusted_gap_pct'] < 0:
         _read_line += (f" The {M['adjusted_gap_pct']:.1f}% left over runs the other way — after the fair reasons, women are paid more than men on this measure, by {abs(M['adjusted_gap_pct']):.1f}%.")
@@ -2984,43 +3058,36 @@ def page_fairpay():
     else:
         st.write("No group in this check reaches the 5% flag line — every group the check could measure sits under it.")
     st.write(f"Groups flagged: **{len(M['triage'])}** · Groups labeled 'Fix the pay': **{int((M['triage'].action=='Adjust').sum()) if len(M['triage']) else 0}**")
-    st.markdown("#### Try it — enter a group and run the check")
-    st.write("Enter the numbers for a group and run the check on them:")
-    _ti1, _ti2 = st.columns(2)
-    _ti_fam = _ti1.selectbox("Kind of job", list(FAMILIES), key="tryit_fam")
-    _ti_level = _ti2.selectbox("Level of the people in the group", [1, 2, 3, 4, 5, 6, 7, 8], index=3, key="tryit_level")
-    _ti3, _ti4 = st.columns(2)
-    _ti_nmen = _ti3.number_input("How many men", min_value=0, value=10, step=1, key="tryit_nmen")
-    _ti_nwomen = _ti4.number_input("How many women", min_value=0, value=10, step=1, key="tryit_nwomen")
-    _ti_people = int(_ti_nmen) + int(_ti_nwomen)
-    _ti5, _ti6 = st.columns(2)
-    _ti_men = _ti5.number_input("Men's middle pay", min_value=1, value=100000, step=1000, key="tryit_men")
-    _ti_women = _ti6.number_input("Women's middle pay", min_value=0, value=90000, step=1000, key="tryit_women")
-    _ti_btns = st.columns(2)
-    if _ti_btns[0].button("Run the check", key="tryit_run", use_container_width=True):
-        _ti_gap = (float(_ti_men) - float(_ti_women)) / float(_ti_men) * 100 if _ti_men else 0.0
-        if _ti_gap >= 5:
-            _ti_label = "Fix the pay"
-            _ti_label_note = (f"On the gap alone, this group would be labeled 'Fix the pay'. The reason check comes next: "
-                              "a group whose men have been in the job much longer can come out 'Explained', and one with some "
-                              "time difference in the job 'Write down the reason' — the label is where to look, not a final answer.")
-        else:
-            _ti_label = "Under the flag line"
-            _ti_label_note = ("This group sits under the 5% flag line, so the check would not flag it and it would get no label. "
-                              "It still joins the picture below, in grey, like every group under the line.")
+    st.markdown("#### Look at a group \u2014 pick a kind of job and an employee level")
+    st.write("Pick a kind of job and an employee level, and the check runs on that real group from the staff list \u2014 nothing to type in:")
+    _lk1, _lk2 = st.columns(2)
+    _lk_fam = _lk1.selectbox("Kind of job", list(FAMILIES), key="lookup_fam")
+    _lk_level = _lk2.selectbox("Employee level", [1, 2, 3, 4, 5, 6, 7, 8], index=3, key="lookup_level")
+    with _lk2:
+        st.caption("The level of the employees in the group.")
+    _lk_g = df[(df.family == _lk_fam) & (df.level == int(_lk_level))]
+    _lk_women = _lk_g[_lk_g.gender == "Female"]
+    _lk_men = _lk_g[_lk_g.gender == "Male"]
+    if len(_lk_women) >= 8 and len(_lk_men) >= 8:
+        _lk_cells = gender_flag_cells()
+        _lk_row = _lk_cells[(_lk_cells.family == _lk_fam)
+                             & (_lk_cells.level == int(_lk_level))].iloc[0]
+        _lk_gap = float(_lk_row.gap_pct)
+        _lk_label = {"Adjust": "Fix the pay", "Justify": "Write down the reason",
+                     "Explained": "Explained"}[_lk_row.action]
         st.session_state["tryit_example"] = {
-            "label": f"{_ti_fam} \u2014 Level {int(_ti_level)} \u2014 the group you entered",
-            "gap": round(float(_ti_gap), 1), "action": _ti_label,
-            "color": "#14497e", "people": int(_ti_people),
-            "flagged": bool(_ti_gap >= 5), "note": _ti_label_note}
-    if _ti_btns[1].button("Clear the group I entered", key="tryit_clear", use_container_width=True):
+            "label": f"{_lk_fam} \u2014 Level {int(_lk_level)} \u2014 the group you picked",
+            "family": _lk_fam, "level": int(_lk_level),
+            "gap": _lk_gap, "action": _lk_label,
+            "color": "#14497e", "people": int(len(_lk_women) + len(_lk_men)),
+            "flagged": bool(_lk_gap >= 5), "note": ""}
+        st.success(f"**{_lk_fam} \u2014 everyone at Level {int(_lk_level)} in {_lk_fam}:** {len(_lk_men)} men and {len(_lk_women)} women. "
+                   f"Women's middle pay is {fmt(_lk_women.base_salary.median())}; men's middle pay is {fmt(_lk_men.base_salary.median())}. "
+                   f"The leftover gap is **{_lk_gap:.1f}%**, and the check labels this group **'{_lk_label}'**. "
+                   "It is the dark blue bar in the picture below.")
+    else:
         st.session_state["tryit_example"] = None
-    _ti_ex = st.session_state.get("tryit_example")
-    if _ti_ex:
-        if _ti_ex["flagged"]:
-            st.success(f"**The group you entered:** the gap is **{_ti_ex['gap']:.1f}%** \u2014 that crosses the 5% flag line, so the check would flag this group. {_ti_ex['note']} It is in the picture below as the dark blue bar marked 'the group you entered'.")
-        else:
-            st.info(f"**The group you entered:** the gap is **{_ti_ex['gap']:.1f}%** \u2014 that does not cross the 5% flag line, so the check would not flag this group. {_ti_ex['note']}")
+        st.write("That group is too small to check \u2014 a group needs at least 8 women and 8 men in the same kind of job and level before the check can read it. Pick another kind of job or level.")
     st.markdown("#### The flagged groups in one picture")
     st.markdown(
      '<div class="flag-key">'
@@ -3041,18 +3108,25 @@ def page_fairpay():
         {"Adjust": "Fix the pay", "Justify": "Write down the reason", "Explained": "Explained"})
     _flag_colors = {"Fix the pay": "#b1611a", "Write down the reason": "#96702a", "Explained": "#66788d"}
     _flag_rows = [{"label": f"{r.family} \u2014 Level {int(r.level)}", "gap": float(r.gap_pct),
+                   "family": r.family, "level": int(r.level), "everyone": True,
                    "action": r.display_action, "color": _flag_colors[r.display_action],
                    "people": int(r.n_female) + int(r.n_male)}
                   for r in _flag_chart.itertuples()]
-    # A group the reader typed into 'Try it' above joins the picture as
-    # a highlighted bar marked 'your example', in its gap-sorted place —
-    # entering data visibly changes the chart. It is the reader's own
-    # example only: the counts over the full measured set (data.counts /
-    # data.total) are the check's own and do not move.
+    # The group picked in the lookup above is highlighted in the
+    # picture as a dark blue bar marked 'the group you picked', in its
+    # gap-sorted place. It is a real group from the staff list: if its
+    # own bar is among the 30 shown, the highlighted bar replaces it,
+    # so the group never appears twice. The counts over the full
+    # measured set (data.counts / data.total) are the check's own and
+    # do not move.
     if st.session_state.get("tryit_example"):
         _ex = st.session_state["tryit_example"]
         _ex_row = {"label": _ex["label"], "gap": _ex["gap"], "action": _ex["action"],
+                   "family": _ex.get("family", ""), "level": _ex.get("level", ""),
+                   "everyone": True,
                    "color": _ex["color"], "people": _ex["people"]}
+        _ex_base = _ex["label"].replace(" \u2014 the group you picked", "")
+        _flag_rows = [r for r in _flag_rows if r["label"] != _ex_base]
         _pos = next((i for i, r in enumerate(_flag_rows) if r["gap"] < _ex_row["gap"]), len(_flag_rows))
         _flag_rows = _flag_rows[:_pos] + [_ex_row] + _flag_rows[_pos:]
     _flag_aria = ("Bar chart of every group the check measured, biggest gap first; the 30 biggest groups are shown. "

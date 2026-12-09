@@ -109,7 +109,7 @@ SKILLS = ["Job know-how","Problem solving","Communication","Working well with ev
 RESP = {1:"Works on set tasks with close guidance; escalates problems early.",
  2:"Owns their own tasks and a defined process end to end; works mostly alone day to day; solves known problems independently.",
  3:"Owns complex work; improves processes; coaches junior colleagues; no direct reports as a rule.",
- 4:"Leads projects and the work of a few people; may manage 1\u20133 people, or be a senior expert with no direct reports; first step into leading people \u2014 does not own a whole team.",
+ 4:"Leads projects and the work of a few people; may manage 1\u20133 people, or be a senior expert with no direct reports; the first level that leads people \u2014 does not own a whole team.",
  5:"Manages a team and its results; hires, coaches and manages performance \u2014 this is where owning a team starts.",
  6:"Manages managers and a whole function area; sets plans and budgets.",
  7:"Leads a department; sets strategy; partners with senior executives.",
