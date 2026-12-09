@@ -58,8 +58,42 @@ LEVEL_EXPERIENCE = {1:"about 0\u20132 years",2:"about 2\u20134 years",3:"about 4
  5:"about 9\u201312 years",6:"about 12\u201315 years",7:"about 15\u201318 years",8:"about 18 or more years"}
 LEVEL_MID_BASE = 42000.0
 LEVEL_GROWTH = 1.27
-TITLES = {1:"Associate",2:"Coordinator / Specialist",3:"Senior Specialist",4:"Lead / Supervisor",
-          5:"Director",6:"Vice President",7:"Senior Vice President",8:"Executive Vice President"}
+# Real job titles, one set of nine steps per kind of job — the titles as
+# they would appear in a real company, at the seniority the ladder means:
+# Level 4 leads or supervises (never owns a whole team), directors sit
+# at 5A/5B, and VP / SVP / EVP at 6 / 7 / 8.
+FAMILY_TITLES = {
+ "Operations": {"1":"Operations Associate","2":"Operations Coordinator","3":"Senior Operations Specialist",
+   "4":"Operations Supervisor","5A":"Director of Operations","5B":"Senior Director of Operations",
+   "6":"Vice President of Operations","7":"Senior Vice President of Operations","8":"Executive Vice President of Operations"},
+ "Sales & Business Development": {"1":"Sales Associate","2":"Account Coordinator","3":"Senior Account Executive",
+   "4":"Sales Supervisor","5A":"Director of Sales","5B":"Senior Director of Sales",
+   "6":"Vice President of Sales","7":"Senior Vice President of Sales","8":"Executive Vice President of Sales"},
+ "Customer Service": {"1":"Customer Service Representative","2":"Customer Service Specialist","3":"Senior Customer Service Representative",
+   "4":"Customer Service Supervisor","5A":"Director of Customer Service","5B":"Senior Director of Customer Service",
+   "6":"Vice President of Customer Service","7":"Senior Vice President of Customer Service","8":"Executive Vice President of Customer Service"},
+ "Clinical / Healthcare": {"1":"Clinical Associate","2":"Clinical Coordinator","3":"Senior Clinical Specialist",
+   "4":"Clinical Supervisor","5A":"Director of Clinical Services","5B":"Senior Director of Clinical Services",
+   "6":"Vice President of Clinical Services","7":"Senior Vice President of Clinical Services","8":"Executive Vice President of Clinical Services"},
+ "Manufacturing": {"1":"Production Associate","2":"Production Coordinator","3":"Senior Production Specialist",
+   "4":"Shift Supervisor","5A":"Director of Manufacturing","5B":"Senior Director of Manufacturing",
+   "6":"Vice President of Manufacturing","7":"Senior Vice President of Manufacturing","8":"Executive Vice President of Manufacturing"},
+ "Finance & Accounting": {"1":"Accounting Associate","2":"Staff Accountant","3":"Senior Accountant",
+   "4":"Accounting Supervisor","5A":"Director of Finance","5B":"Senior Director of Finance",
+   "6":"Vice President of Finance","7":"Senior Vice President of Finance","8":"Executive Vice President of Finance"},
+ "Human Resources": {"1":"HR Associate","2":"HR Coordinator","3":"Senior HR Generalist",
+   "4":"HR Supervisor","5A":"Director of Human Resources","5B":"Senior Director of Human Resources",
+   "6":"Vice President of Human Resources","7":"Senior Vice President of Human Resources","8":"Executive Vice President of Human Resources"},
+ "Engineering & Tech": {"1":"Associate Software Engineer","2":"Software Engineer","3":"Senior Software Engineer",
+   "4":"Lead Software Engineer","5A":"Director of Engineering","5B":"Senior Director of Engineering",
+   "6":"Vice President of Engineering","7":"Senior Vice President of Engineering","8":"Executive Vice President of Engineering"},
+ "Marketing": {"1":"Marketing Associate","2":"Marketing Coordinator","3":"Senior Marketing Specialist",
+   "4":"Marketing Supervisor","5A":"Director of Marketing","5B":"Senior Director of Marketing",
+   "6":"Vice President of Marketing","7":"Senior Vice President of Marketing","8":"Executive Vice President of Marketing"},
+ "Admin / Support": {"1":"Administrative Assistant","2":"Administrative Coordinator","3":"Senior Administrative Specialist",
+   "4":"Administrative Supervisor","5A":"Director of Administration","5B":"Senior Director of Administration",
+   "6":"Vice President of Administration","7":"Senior Vice President of Administration","8":"Executive Vice President of Administration"},
+}
 SKILLS = ["Job know-how","Problem solving","Communication","Working well with everyone the work affects",
           "Leading people","Thinking ahead and planning","Understanding money and budgets","Coaching and growing others"]
 RESP = {1:"Works on set tasks with close guidance; escalates problems early.",
@@ -111,20 +145,19 @@ def build_architecture():
             for var in variants:
                 step = f"5{var}" if lvl==5 else str(lvl)
                 if lvl==5:
-                    title_core = "Director" if var=="A" else "Senior Director"
                     resp = RESP_5A if var=="A" else RESP_5B
                     decisions = DECISIONS[5] if var=="A" else DECISIONS_5B
                     exp = LEVEL_EXPERIENCE[5] if var=="A" else EXP_5B
                 else:
-                    title_core = TITLES[lvl]
                     resp = RESP[lvl]
                     decisions = DECISIONS[lvl]
                     exp = LEVEL_EXPERIENCE[lvl]
+                title_core = FAMILY_TITLES[fam][step]
                 nxt_step = STEPS[STEPS.index(step)+1] if step != "8" else None
                 rows.append(dict(family=fam, level=lvl, level_label=f"L{lvl}", step=step, variant=var,
-                    title_example=f"{title_core} \u2014 {fam}", experience_guide=exp, band_min=mn, band_mid=mid, band_max=mx,
+                    title_example=title_core, experience_guide=exp, band_min=mn, band_mid=mid, band_max=mx,
                     bonus_target_pct=bonus, equity_guideline_low=eq_lo, equity_guideline_high=eq_hi,
-                    jd_summary=f"{title_core} in {fam}. {resp}",
+                    jd_summary=f"{title_core}. {resp}",
                     responsibilities=resp, decisions_owned=decisions,
                     skills="; ".join(f"{s}: {'Learning' if lvl<=2 else 'Proficient' if lvl<=4 else 'Expert' if lvl<=6 else 'Teaches others'}"
                                      for s in SKILLS[: 3+lvl if lvl<5 else 8]),
@@ -134,7 +167,7 @@ def build_architecture():
                     development_actions="A stretch project at next-level size; A mentor and a senior supporter at the next level; Training aimed at the biggest skill gap; Chances to present work to senior leaders so the work is seen"))
     return pd.DataFrame(rows)
 
-def generate_employees(n=2500, seed=SEED, female_bias=0.030, nonbinary_bias=0.020):
+def generate_employees(n=2500, seed=SEED, female_bias=0.030, nonbinary_bias=0.020, load_factor=LOAD_FACTOR):
     rng = np.random.default_rng(seed)
     fams=list(FAMILIES); locs=list(LOCATIONS)
     fam_w=np.array([.14,.11,.12,.13,.12,.08,.06,.10,.06,.08]); fam_w/=fam_w.sum()
@@ -194,7 +227,7 @@ def generate_employees(n=2500, seed=SEED, female_bias=0.030, nonbinary_bias=0.02
     df["below_min"]=df.base_salary<df.band_min; df["above_max"]=df.base_salary>df.band_max
     df["total_cash"]=df.base_salary+df.bonus+df.overtime
     df["total_rewards"]=df.total_cash+df.equity_grant_value/4  # 1yr vest slice
-    df["fully_loaded"]=df.total_rewards*LOAD_FACTOR  # demo load: benefits, payroll taxes, etc.
+    df["fully_loaded"]=df.total_rewards*load_factor  # the load: benefits, payroll taxes, etc.
     return df
 
 def _design(df, cols, extra=None):
@@ -355,20 +388,12 @@ def clean_title(raw):
     elif roman: level = roman[0]
     elif "associate" in t or "assistant" in t: level = 1
     else: level = 2
-    if "executive vice president" in t or " evp " in t: core = "Executive Vice President"
-    elif "senior vice president" in t or " svp " in t: core = "Senior Vice President"
-    elif "vice president" in t or " vp " in t: core = "Vice President"
-    elif "senior" in t and "director" in t: core = "Senior Director"
-    elif "director" in t: core = "Director"
-    elif "senior" in t and "manager" in t: core = "Senior Manager"
-    elif "manager" in t: core = "Manager"
-    elif "specialist" in t: core = "Specialist"
-    elif "coordinator" in t: core = "Coordinator"
-    else: core = "Specialist"
-    prefix = {1:"Associate ",3:"Senior ",4:"Lead "}.get(level,"")
-    if core in ("Manager","Senior Manager"): prefix = ""
-    if prefix.strip().lower() in core.lower(): prefix = ""
-    return f"{prefix}{core} \u2014 {family}", family, level
+    # The clean title is the family's real title for the step the messy
+    # title points at — the same titles the ladder and the pickers use.
+    if "senior" in t and "director" in t: step = "5B"
+    elif "director" in t: step = "5A"
+    else: step = str(level)
+    return FAMILY_TITLES[family][step], family, level
 
 
 
@@ -631,7 +656,20 @@ def example_staff_list(df):
     uploading it back reproduces the example's figures exactly."""
     return df.reindex(columns=STAFF_LIST_COLUMNS).copy()
 
-def prepare_staff_list(raw):
+def with_load_factor(df, load_factor):
+    """A copy of a staff frame whose fully-loaded cost column is worked
+    out at the given load factor (1 + the employer-cost percentage / 100)
+    from the frame's own total-rewards column. The load is ONE company
+    setting — the same rate for every person — so re-costing a dataset
+    at a different setting is just this column reworked; every loaded
+    figure in the app reads from it through compute_metrics."""
+    out = df.copy()
+    out["fully_loaded"] = out.total_rewards * load_factor
+    for k, v in df.attrs.items():
+        out.attrs[k] = v
+    return out
+
+def prepare_staff_list(raw, load_factor=LOAD_FACTOR):
     """Turn an uploaded staff list (a raw DataFrame, as read from the CSV)
     into a full engine-ready staff frame — the same shape generate_employees
     returns — or explain, in plain words, why the check cannot run on it.
@@ -718,7 +756,7 @@ def prepare_staff_list(raw):
     d["above_max"] = d.base_salary > d.band_max
     d["total_cash"] = d.base_salary + d.bonus + d.overtime
     d["total_rewards"] = d.total_cash + d.equity_grant_value / 4
-    d["fully_loaded"] = d.total_rewards * LOAD_FACTOR
+    d["fully_loaded"] = d.total_rewards * load_factor
     out = d.reset_index(drop=True)
     out.attrs["bands_from_file"] = bands_from_file
     return out, None
