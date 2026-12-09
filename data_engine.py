@@ -124,13 +124,13 @@ def build_architecture():
                 rows.append(dict(family=fam, level=lvl, level_label=f"L{lvl}", step=step, variant=var,
                     title_example=f"{title_core} \u2014 {fam}", experience_guide=exp, band_min=mn, band_mid=mid, band_max=mx,
                     bonus_target_pct=bonus, equity_guideline_low=eq_lo, equity_guideline_high=eq_hi,
-                    jd_summary=f"{title_core} in {fam} at Northbridge Group. {resp}",
+                    jd_summary=f"{title_core} in {fam}. {resp}",
                     responsibilities=resp, decisions_owned=decisions,
                     skills="; ".join(f"{s}: {'Learning' if lvl<=2 else 'Proficient' if lvl<=4 else 'Expert' if lvl<=6 else 'Teaches others'}"
                                      for s in SKILLS[: 3+lvl if lvl<5 else 8]),
                     success_looks_like=f"Does work at the full size of Level {step} in {fam}, to a high standard, every time; coaches others where the level calls for it; and shows clear signs of being ready for {'Level '+nxt_step if nxt_step else 'a bigger executive role'}.",
                     next_level_change=(f"At Level {nxt_step}: {_resp_for_step(nxt_step)} Decisions: {_decisions_for_step(nxt_step)}" if nxt_step else "Top of this ladder \u2014 growth from here means a bigger part of the business, not a new level."),
-                    readiness_checklist="Has done next-level-sized work, well, over 2 or more review rounds; Real examples and results that can be pointed to, at next-level size; Manager and other leaders agree the person is ready (a fairness check across managers, called calibration); A real business need and an open job at the next level",
+                    readiness_checklist="Has done next-level-sized work, well, over 2 or more review rounds; Real results that can be pointed to, at next-level size; Manager and other leaders agree the person is ready (a fairness check across managers, called calibration); A real business need and an open job at the next level",
                     development_actions="A stretch project at next-level size; A mentor and a senior supporter at the next level; Training aimed at the biggest skill gap; Chances to present work to senior leaders so the work is seen"))
     return pd.DataFrame(rows)
 
@@ -667,7 +667,7 @@ def prepare_staff_list(raw):
                       + ", ".join(missing)
                       + ". The staff list needs one row per person with these columns: "
                       + ", ".join(STAFF_LIST_REQUIRED)
-                      + " (the example file shows the shape). Nothing was loaded.")
+                      + " (the column list on the first page shows the shape). Nothing was loaded.")
     for c in ["bonus", "equity_grant_value", "overtime"]:
         if c not in d.columns:
             d[c] = 0.0
