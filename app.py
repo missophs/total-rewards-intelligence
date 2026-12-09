@@ -3477,6 +3477,130 @@ def page_ask():
         )
     nav_buttons("9. Ask the Numbers")
 
+def _final_results_lines():
+    """The complete results of the check on the dataset currently in
+    the app, as (label, value) lines in plain words \u2014 the ONE list
+    behind both the Export page's Final results block and the
+    downloadable final-results page, so the two always agree. Every
+    figure comes from the shared engine (M and the module's shared
+    workings); nothing is worked out a second time here. A measure
+    the file is too small to support reads as a plain not-enough
+    line instead of a zero dressed up as a result."""
+    _men = df[df.gender == "Male"]; _women = df[df.gender == "Female"]
+    _gaps_ok = len(_men) >= 8 and len(_women) >= 8
+    lines = [("People", f"{M['headcount']:,}"),
+             ("Fully loaded total cost of all pay and benefits", fmt(M["total_labor_cost"]))]
+    if _gaps_ok:
+        lines.append(("Starting pay gap",
+                      f"{M['raw_gap_pct']:.1f}% \u2014 men's middle pay is {fmt(M['median_base_male'])} "
+                      f"and women's middle pay is {fmt(M['median_base_female'])}"))
+        if M["adjusted_gap_pct"] >= 0:
+            lines.append(("Gap left after fair reasons", f"{M['adjusted_gap_pct']:.1f}%"))
+        else:
+            lines.append(("Gap left after fair reasons",
+                          f"{M['adjusted_gap_pct']:.1f}% \u2014 the leftover runs the other way: after the "
+                          f"fair reasons, women are paid more than men on this measure, "
+                          f"by {abs(M['adjusted_gap_pct']):.1f}%"))
+    else:
+        _gap_line = ("Not enough people to read this \u2014 the check needs at least "
+                     "8 men and 8 women in the file.")
+        lines.append(("Starting pay gap", _gap_line))
+        lines.append(("Gap left after fair reasons", _gap_line))
+    _measurable = any(len(g[g.gender == "Female"]) >= 8 and len(g[g.gender == "Male"]) >= 8
+                      for _, g in df.groupby(["family", "level"]))
+    if _measurable:
+        _labels = M["triage"].action.map({"Adjust": "Fix the pay",
+                                           "Justify": "Write down the reason",
+                                           "Explained": "Explained"}).value_counts()
+        _n_flag = len(M["triage"])
+        _parts = [f"{int(_labels[k])} labelled '{k}'"
+                  for k in ("Fix the pay", "Write down the reason", "Explained")
+                  if int(_labels.get(k, 0))]
+        lines.append(("Groups flagged, with a gap of 5% or more",
+                      f"{_n_flag}" + (f" \u2014 {', '.join(_parts)}" if _parts else "")))
+    else:
+        lines.append(("Groups flagged, with a gap of 5% or more",
+                      "Not enough people to read this \u2014 a group needs at least 8 women "
+                      "and 8 men in the same kind of job and level."))
+    lines.append(("Cost to fix", f"{fmt(M['cost_to_fix'])} \u2014 {M['cost_pct_payroll']:.2f}% of payroll"))
+    lines.append(("People paid inside their pay range",
+                  f"{M['pct_in_band']:.1f}% \u2014 {M['below_min_n']} people below the low end of their "
+                  f"range, {M['above_max_n']} people above the top end"))
+    if len(_men) and len(_women):
+        lines.append(("Share in level 6 and above jobs",
+                      f"Women {M['promo_female']:.1f}% \u2014 men {M['promo_male']:.1f}%"))
+    else:
+        lines.append(("Share in level 6 and above jobs",
+                      "Not enough people to read this \u2014 the file needs both men and women."))
+    _low_m = _men[_men.level <= 4]; _low_w = _women[_women.level <= 4]
+    if len(_low_m) and len(_low_w):
+        lines.append(("Overtime at levels 1\u20134",
+                      f"Men earn overtime worth {M['overtime_pct_male']:.1f}% of their base pay "
+                      f"\u2014 women earn {M['overtime_pct_female']:.1f}%"))
+    else:
+        lines.append(("Overtime at levels 1\u20134",
+                      "Not enough people to read this \u2014 it needs men and women in "
+                      "levels 1\u20134 jobs."))
+    _sen_m = _men[_men.level >= 6]; _sen_w = _women[_women.level >= 6]
+    if len(_sen_m) and len(_sen_w) and M["equity_median_male"]:
+        if M["equity_gap_pct"] >= 0:
+            _stock_gap = f"a gap of {M['equity_gap_pct']:.1f}%"
+        else:
+            _stock_gap = f"women's middle award is {abs(M['equity_gap_pct']):.1f}% higher"
+        lines.append(("Stock awards at level 6 and above",
+                      f"Men's middle award {fmt(M['equity_median_male'])} \u2014 women's middle "
+                      f"award {fmt(M['equity_median_female'])} ({_stock_gap})"))
+    else:
+        lines.append(("Stock awards at level 6 and above",
+                      "Not enough people to read this \u2014 it needs men and women in "
+                      "level 6 and above jobs."))
+    lines.append(("Cost of doing nothing",
+                  f"About {fmt(DO_NOTHING_COST)} at risk from people leaving over pay"))
+    return lines
+
+
+def _final_results_html(lines):
+    """The downloadable final-results page: ONE self-contained HTML
+    file holding exactly the lines _final_results_lines produced \u2014
+    no external assets, the app's layered blues, and a layout that
+    prints cleanly, so it opens as a page in any browser."""
+    import html as _html
+    _rows = "".join(
+        f'<tr><th scope="row">{_html.escape(label)}</th><td>{_html.escape(value)}</td></tr>'
+        for label, value in lines)
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Final results</title>
+<style>
+  body{{ font-family:-apple-system,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;
+        color:#1f2a37; margin:40px auto; max-width:760px; padding:0 20px; line-height:1.5; }}
+  h1{{ color:#14497e; font-size:1.9rem; margin:0 0 4px 0; }}
+  .sub{{ color:#33475e; margin:0 0 24px 0; }}
+  table{{ border-collapse:collapse; width:100%; }}
+  th, td{{ text-align:left; vertical-align:top; padding:10px 12px;
+          border-bottom:1px solid #b9d2ec; }}
+  th{{ color:#14497e; font-weight:600; width:42%; background:#eef4fb; }}
+  td{{ font-weight:500; }}
+  @media print{{
+    body{{ margin:0; max-width:none; }}
+    th{{ background:#eef4fb !important; -webkit-print-color-adjust:exact; print-color-adjust:exact; }}
+  }}
+</style>
+</head>
+<body>
+<h1>Final results</h1>
+<p class="sub">Worked out from the staff list currently in the app.</p>
+<table>
+{_rows}
+</table>
+</body>
+</html>
+"""
+
+
 def page_export():
     """Page 10 \u2014 take the numbers out: every download on this page is
     worked out from the dataset currently in the app (the built-in
@@ -3484,6 +3608,14 @@ def page_export():
     always matches what the pages show."""
     st.markdown("## Take the numbers out")
     st.write("Everything below is worked out from the file currently in the app \u2014 the built-in company, or the file you uploaded.")
+    st.markdown("#### Final results")
+    st.write("The whole check on one page \u2014 every figure worked out from the file currently in the app.")
+    _fr_lines = _final_results_lines()
+    for _label, _value in _fr_lines:
+        st.markdown(f"**{_label}:** {_value}")
+    st.download_button("Download the final results page",
+                       _final_results_html(_fr_lines), file_name="final-results.html", mime="text/html")
+    st.markdown("---")
     _fx = FIXLIST.rename(columns={"name": "Name", "employee_id": "Employee ID", "family": "Kind of job", "level": "Level",
                                   "current_pay": "Current pay", "target_pay": "Target pay", "raise_needed": "Raise needed"})
     st.download_button("Download the fix list \u2014 one row per person, with the raise each person would get",
