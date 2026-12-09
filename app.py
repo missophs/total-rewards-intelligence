@@ -363,6 +363,7 @@ def _load_staff_file(up):
     st.session_state["chat_history"] = []
     st.session_state["offer_checks"] = []
     st.session_state["_last_check_keys"] = {}
+    st.session_state.pop("_offer_log_baseline", None)
 
 def _activate_upload():
     """The staff-list upload box's on-change: the moment a file lands,
@@ -397,6 +398,7 @@ def _back_to_example():
     st.session_state["chat_history"] = []
     st.session_state["offer_checks"] = []
     st.session_state["_last_check_keys"] = {}
+    st.session_state.pop("_offer_log_baseline", None)
     # Going back to the example makes IT the last dataset seen, so the
     # next upload's 'What changed' block compares against the example.
     st.session_state["last_snapshot"] = _snap("the built-in company", EXAMPLE_M)
@@ -487,6 +489,24 @@ def _all_title_options():
         out.append((f"{core} \u2014 {r.family}, Level {r.step}", r.family, int(r.level), r.step))
     return out
 
+
+def _current_merit_pct():
+    """The raise-budget percentage the reader last set — the single
+    source every quote of the pot reads. The slider's own widget
+    state ('merit_pct') is the freshest copy while it exists, so it
+    wins; but Streamlit drops a widget's state once the widget
+    leaves the screen, so the Raises page also mirrors the value
+    into the plain session key 'merit_pct_live' (see page_merit),
+    which survives navigation. Without the mirror, anything reading
+    the pot away from that page — the chat's person-raise answer,
+    the Export raise list — fell back to a stale 3% default after
+    the reader had moved the slider and moved on, and page and
+    chat disagreed."""
+    for _k in ("merit_pct", "merit_pct_live"):
+        _v = st.session_state.get(_k)
+        if _v is not None:
+            return float(_v)
+    return 3.0
 
 def _merit_picture(pct):
     """The raise-budget picture at one budget percentage, worked out
@@ -894,6 +914,32 @@ def _chat_answer(question):
         return (f"In this company, the starting gap is **{M['raw_gap_pct']:.1f}%** — men's middle pay is {fmt(M['median_base_male'])} against women's {fmt(M['median_base_female'])}. "
                 f"Fair reasons (kind of job, level, location, time in the job, performance) explain **{M['explained_pct']:.1f} points** of it, leaving "
                 f"**{M['adjusted_gap_pct']:.1f}%** that those reasons do not explain. Numbers used: the starting gap, the explained part, and the leftover gap, from the Overview and Fair Pay pages.")
+    def ans_fair():
+        # The plain verdict question — "Is our pay fair?" — answered
+        # directly from the check's own figures: the starting gap, the
+        # leftover gap after fair reasons, the groups flagged at 5% or
+        # bigger, and the cost to fix. Before this intent existed the
+        # question matched no rule and fell back to "I can't answer
+        # that", which was wrong: the app's whole first check IS this
+        # answer.
+        n_flag = len(M["triage"])
+        if M["adjusted_gap_pct"] <= 0 and n_flag == 0:
+            lead = "Yes — on this check, pay here is fair."
+        elif n_flag:
+            lead = "Mostly — with problems in a few places that need fixing."
+        else:
+            lead = "Mostly — a small leftover gap remains, though no single group crosses the flag line."
+        if M["adjusted_gap_pct"] < 0:
+            leftover = (f"the leftover gap is **{M['adjusted_gap_pct']:.1f}%** — it runs the other way, so after "
+                        f"the fair reasons women are paid more than men on this measure")
+        else:
+            leftover = f"the leftover gap — the part those reasons do not explain — is **{M['adjusted_gap_pct']:.1f}%**"
+        return (f"In this company, {lead} The starting gap is **{M['raw_gap_pct']:.1f}%** — men's middle pay is "
+                f"{fmt(M['median_base_male'])} against women's {fmt(M['median_base_female'])}. After the fair reasons "
+                f"(kind of job, level, location, time in the job, performance) are held equal, {leftover}. "
+                f"**{n_flag} groups are flagged** at a leftover gap of 5% or bigger, and fixing the pay problems "
+                f"would cost **{fmt(M['cost_to_fix'])}**. Numbers used: the starting gap, the leftover gap, the "
+                f"flagged groups and the cost to fix, from the Fair Pay page.")
     def ans_race():
         rows = RACE["by_group"][RACE["by_group"].shown]
         bits = "; ".join(f"{r.group} {float(r.leftover_gap_pct):.1f}%" for r in rows.itertuples() if r.group != "White")
@@ -1049,6 +1095,7 @@ def _chat_answer(question):
         ("fixlist", ["fix list", "download", "payroll file", "person by person"], ans_fixlist),
         ("ai", ["how does the ai", "how is ai", "what ai", "artificial intelligence", "how does the system work", "cannot do", "can't do", "limits of", "machine learning"], ans_ai),
         ("race", ["race", "racial", "ethnic", "by background", "black staff", "hispanic", "latino", "asian", "multiracial"], ans_race),
+        ("fair", ["is our pay fair", "is the pay fair", "is pay fair", "is the pay here fair", "pay here fair", "are we paying fairly", "do we pay fairly", "paying fairly", "pay fair"], ans_fair),
         ("gap", ["pay gap", "the gap", "gender gap", "gap left", "leftover", "explained"], ans_gap),
     ]
     # Generic intents, tried ONLY when no specific topic matched. "How
@@ -1079,7 +1126,7 @@ def _chat_answer(question):
         # and figures.
         row = df[df.name == name].iloc[0]
         try:
-            pct = float(st.session_state.get("merit_pct", 3.0))
+            pct = _current_merit_pct()
         except Exception:
             pct = 3.0
         T = _person_raise_texts(row, pct)
@@ -1194,65 +1241,125 @@ def _toggle_chat():
     while they move through the app."""
     st.session_state["ask_chat_open"] = not st.session_state.get("ask_chat_open", False)
 
+def _chat_contents(form_key, in_page=False):
+    """The chat's contents — heading, the shared conversation and the
+    question form — rendered in ONE place and used in two: inside the
+    floating drawer (on every page but Page 9, and only while the
+    drawer is open) and as Page 9's own in-page section. The question
+    box and the Ask button live in a single form, so Enter and Ask are
+    the same one submit, and _chat_submit_typed makes that submit
+    idempotent — the form clears on submit, empty questions are
+    ignored, and an identical repeat of the last exchange is treated
+    as a re-fire — so each exchange is appended exactly once. The form
+    key differs between the two homes so the two can never collide.
+    in_page marks the Page 9 home: there the chat sits in the page's
+    own flow, so its newest-answer scroll (below) moves the PAGE to
+    the answer instead of scrolling the drawer's panel."""
+    st.markdown("#### Ask about the numbers")
+    st.caption("Type a question in your own words and the system answers from this app's numbers only — the same figures the pages show. If a question cannot be answered from these numbers, the system says so and lists what it can answer. The conversation is kept only for this visit, and it follows you from page to page.")
+    for _msg in st.session_state.get("chat_history", []):
+        with st.chat_message(_msg["role"]):
+            st.markdown(_msg["text"])
+    # The newest answer must be in view the moment it lands
+    # (sixteenth review): an anchor div carrying the message count
+    # sits under the last message, and a small script \u2014 its text
+    # keyed to that same count, so Streamlit re-mounts and re-runs
+    # it exactly when a new message arrives. In the drawer the
+    # script scrolls the panel to its bottom, where the newest
+    # answer and the question box sit; on Page 9, where the chat
+    # sits in the page's own flow, the script instead moves the
+    # page itself so the anchor \u2014 and the answer above it \u2014 is
+    # in view.
+    _hist_n = len(st.session_state.get("chat_history", []))
+    if _hist_n and not in_page:
+        st.markdown(f'<div id="askchat-latest" data-count="{_hist_n}"></div>',
+                    unsafe_allow_html=True)
+        components.html(
+            "<script>\n/* askchat-scroll " + str(_hist_n) + " */\n"
+            "(function () {\n"
+            "  var doc = window.parent.document;\n"
+            "  function go() {\n"
+            "    var panel = doc.querySelector('.st-key-askchat_panel_wrap');\n"
+            "    if (panel) { panel.scrollTop = panel.scrollHeight; }\n"
+            "  }\n"
+            "  go(); setTimeout(go, 150); setTimeout(go, 450);\n"
+            "})();\n</script>",
+            height=0)
+    if _hist_n and in_page:
+        # Page 9's chat is in the page's own flow: there is no panel
+        # to scroll — the PAGE must move so the newest answer is in
+        # view. Same anchor, same count-keyed re-mount (so this runs
+        # exactly when a new answer lands, and only then — a page
+        # change emits no new count and the navigation reset is
+        # untouched), but the movement is the page's own scroll,
+        # eased by the same set of candidate scrollers the
+        # navigation reset uses. It moves only when the anchor is
+        # actually out of view, and only by the distance that brings
+        # it in — an answer already on screen moves nothing.
+        st.markdown(f'<div id="askchat-latest" data-count="{_hist_n}"></div>',
+                    unsafe_allow_html=True)
+        components.html(
+            "<script>\n/* askchat-page-scroll " + str(_hist_n) + " */\n"
+            "(function () {\n"
+            "  var p = window.parent;\n"
+            "  var doc = p.document;\n"
+            "  var sels = ['[data-testid=\"stAppViewContainer\"]', '[data-testid=\"stMain\"]', 'section.main', '.main'];\n"
+            "  function go() {\n"
+            "    var anchor = doc.getElementById('askchat-latest');\n"
+            "    if (!anchor) { return; }\n"
+            "    var rect = anchor.getBoundingClientRect();\n"
+            "    var H = p.innerHeight || 0;\n"
+            "    var delta = 0;\n"
+            "    if (rect.bottom > H - 24) { delta = rect.bottom - (H - 24); }\n"
+            "    else if (rect.top < 0) { delta = rect.top - 80; }\n"
+            "    if (!delta) { return; }\n"
+            "    try { p.scrollBy(0, delta); } catch (e) {}\n"
+            "    if (doc.documentElement) { doc.documentElement.scrollTop += delta; }\n"
+            "    if (doc.body) { doc.body.scrollTop += delta; }\n"
+            "    for (var i = 0; i < sels.length; i++) {\n"
+            "      var els = doc.querySelectorAll(sels[i]);\n"
+            "      for (var j = 0; j < els.length; j++) { els[j].scrollTop += delta; }\n"
+            "    }\n"
+            "  }\n"
+            "  go(); setTimeout(go, 150); setTimeout(go, 450);\n"
+            "})();\n</script>",
+            height=0)
+    with st.form(form_key, clear_on_submit=True):
+        _ci1, _ci2 = st.columns([5, 1])
+        with _ci1:
+            _typed_q = st.text_input("Your question", label_visibility="collapsed",
+                                     placeholder="Ask about the numbers \u2014 e.g. 'What does the fix cost as a share of payroll?'")
+        with _ci2:
+            _sent_q = st.form_submit_button("Ask", use_container_width=True)
+    if _sent_q and _chat_submit_typed(_typed_q):
+        st.rerun()
+
 def render_ask_chat():
-    """THE ONE CHATBOT in the app — rendered once per run, after the page
-    itself, so it is present on every page exactly once. It is a fixed
-    widget, not part of any page's content: a compact chat pill pinned
-    to the bottom right of the screen (styled in the global CSS block via
-    the containers' st-key- classes). Collapsed, only the button shows.
-    Open, the panel above the button carries the ONE shared conversation
-    (st.session_state['chat_history'] — ask on one page, keep going on
-    another) and the app's ONE chat input. The question box and the Ask
-    button live in a single form, so Enter and Ask are the same one
-    submit, and _chat_submit_typed makes that submit idempotent — the
-    form clears on submit, empty questions are ignored, and an identical
-    repeat of the last exchange is treated as a re-fire — so each
-    exchange is appended exactly once."""
+    """THE ONE CHATBOT's floating home — rendered once per run, after
+    the page itself: a compact chat pill pinned to the bottom right of
+    the screen (styled in the global CSS block via the containers'
+    st-key- classes) and, while it is open, the drawer panel above it
+    carrying the ONE shared conversation (st.session_state
+    ['chat_history'] — ask on one page, keep going on another).
+
+    The panel's CONTENTS are rendered only while the drawer is open,
+    and never on Page 9 (which carries the full chat section in its
+    own page flow instead — see page_ask). An earlier build rendered
+    the heading, history and form inside the panel on every run,
+    closed or not, so a full 'Ask about the numbers' section sat in
+    every page's flow after its real content — after the Leadership
+    memo on Page 1, after the downloads on Page 10. Now a closed
+    drawer leaves only the state marker in the panel container, and
+    each page's flow ends with its own last block. The marker is
+    rendered on every run, open or closed, so the CSS transition
+    still has an element to run on in both directions."""
     _open = bool(st.session_state.get("ask_chat_open", False))
-    # The panel is rendered on every run, open or closed: a zero-height
-    # marker inside it carries the state (askchat-open / askchat-closed)
-    # and the global CSS transitions the panel between the two — that is
-    # what lets opening AND closing animate as one retargetable
-    # transition instead of the panel vanishing on close.
+    _on_ask_page = st.session_state.get("page_nav") == "9. Ask the Numbers"
     with st.container(key="askchat_panel_wrap"):
         st.markdown(f'<div class="{"askchat-open" if _open else "askchat-closed"}"></div>',
                     unsafe_allow_html=True)
-        st.markdown("#### Ask about the numbers")
-        st.caption("Type a question in your own words and the system answers from this app's numbers only — the same figures the pages show. If a question cannot be answered from these numbers, the system says so and lists what it can answer. The conversation is kept only for this visit, and it follows you from page to page.")
-        for _msg in st.session_state.get("chat_history", []):
-            with st.chat_message(_msg["role"]):
-                st.markdown(_msg["text"])
-        # The newest answer must be in view the moment it lands
-        # (sixteenth review): an anchor div carrying the message count
-        # sits under the last message, and a small script \u2014 its text
-        # keyed to that same count, so Streamlit re-mounts and re-runs
-        # it exactly when a new message arrives \u2014 scrolls the panel
-        # (the page's one scrolling chat container) to the bottom,
-        # where the newest answer and the question box sit.
-        _hist_n = len(st.session_state.get("chat_history", []))
-        if _hist_n:
-            st.markdown(f'<div id="askchat-latest" data-count="{_hist_n}"></div>',
-                        unsafe_allow_html=True)
-            components.html(
-                "<script>\n/* askchat-scroll " + str(_hist_n) + " */\n"
-                "(function () {\n"
-                "  var doc = window.parent.document;\n"
-                "  function go() {\n"
-                "    var panel = doc.querySelector('.st-key-askchat_panel_wrap');\n"
-                "    if (panel) { panel.scrollTop = panel.scrollHeight; }\n"
-                "  }\n"
-                "  go(); setTimeout(go, 150); setTimeout(go, 450);\n"
-                "})();\n</script>",
-                height=0)
-        with st.form("chat_form", clear_on_submit=True):
-            _ci1, _ci2 = st.columns([5, 1])
-            with _ci1:
-                _typed_q = st.text_input("Your question", label_visibility="collapsed",
-                                         placeholder="Ask about the numbers \u2014 e.g. 'What does the fix cost as a share of payroll?'")
-            with _ci2:
-                _sent_q = st.form_submit_button("Ask", use_container_width=True)
-        if _sent_q and _chat_submit_typed(_typed_q):
-            st.rerun()
+        if _open and not _on_ask_page:
+            _chat_contents("chat_form")
     with st.container(key="askchat_btn_wrap"):
         st.button("\u2715 Close" if _open else "Have a question? Ask", key="ask_chat_toggle",
                   on_click=_toggle_chat)
@@ -1376,6 +1483,7 @@ def d3_component(frame_id, data, js_fn, height=360, aria_label="Chart"):
     The data handed to the chart is also kept in session state (invisible)
     so the build's tests can check exactly what each chart was fed."""
     st.session_state.setdefault("_viz_data", {})[frame_id] = data
+    st.session_state.setdefault("_viz_heights", {})[frame_id] = height
     html = r"""
 <div id="__ID__-wrap" role="img" aria-label="__ARIA__" style="position:relative;width:100%;height:__HEIGHT__px;font-family:Arial,sans-serif;color:#1f2a37;"></div>
 <script>
@@ -1533,7 +1641,8 @@ function(data, root, reduced, d3) {
   // row list with a worked-out top for every row and every title.
   var blocks = data.blocks || [{ title: null, rows: data.rows }];
   var rows = [];
-  blocks.forEach(function(b){ b.rows.forEach(function(r){ rows.push(r); }); });
+  var rowBlock = [];
+  blocks.forEach(function(b, bi){ b.rows.forEach(function(r){ rows.push(r); rowBlock.push(bi); }); });
   var W = root.clientWidth || 960;
   // Layout: the chart on the left, the click answer in a panel BESIDE
   // it on the right — never in a line below the chart that a reader
@@ -1563,10 +1672,19 @@ function(data, root, reduced, d3) {
   var ctl = left.append('div')
     .style('margin', '2px 0 6px 0').style('font-size', '13px').style('color', '#1f2a37');
   ctl.append('span').text('Flag line: ');
-  var slider = ctl.append('input')
-    .attr('type', 'range').attr('min', 4).attr('max', 6).attr('step', 1).attr('value', 5)
-    .attr('aria-label', 'Flag line, in percent')
-    .style('vertical-align', 'middle').style('margin', '0 8px').style('width', '130px');
+  // Where the page picks the line itself it hands the pick over as
+  // data.line (the Fair Pay merged chart does — the app sizes that
+  // chart's frame from the line, so the line has to be the app's own
+  // value, not one kept inside this frame). Where no line is handed
+  // over (the Your-numbers chart), the chart carries its own slider
+  // and applyLine reads it instead.
+  var slider = null;
+  if (data.line == null) {
+    slider = ctl.append('input')
+      .attr('type', 'range').attr('min', 4).attr('max', 6).attr('step', 1).attr('value', 5)
+      .attr('aria-label', 'Flag line, in percent')
+      .style('vertical-align', 'middle').style('margin', '0 8px').style('width', '130px');
+  }
   var lineVal = ctl.append('span').style('font-weight', '700');
   var countTxt = ctl.append('span').style('margin-left', '14px');
   // Each row is TWO lines: the group's name on its own line, the bar
@@ -1574,10 +1692,15 @@ function(data, root, reduced, d3) {
   // before it is drawn, so a full family name always fits — row
   // labels are never clipped at either edge, at any frame width.
   var rowH = 46, top = 4, titleH = 28;
+  // Provisional positions for every row and title, computed as if
+  // all rows were drawn. applyLine() re-lays the chart out for the
+  // rows at or above the picked flag line — the only rows ever
+  // drawn — and these first positions are replaced before the
+  // reader sees the chart.
   var rowY = [], titleY = [];
   var _yy = top;
-  blocks.forEach(function(b){
-    if (b.title) { titleY.push({ text: b.title, y: _yy }); _yy += titleH; }
+  blocks.forEach(function(b, bi){
+    if (b.title) { titleY.push({ text: b.title, y: _yy, block: bi }); _yy += titleH; }
     b.rows.forEach(function(){ rowY.push(_yy); _yy += rowH; });
   });
   var H = _yy + 8;
@@ -1597,10 +1720,10 @@ function(data, root, reduced, d3) {
   var maxGap = d3.max(rows, function(r){ return r.gap; }) || 1;
   var minGap = Math.min(0, d3.min(rows, function(r){ return r.gap; }) || 0);
   var x = d3.scaleLinear().domain([minGap < 0 ? minGap * 1.2 : 0, Math.max(maxGap * 1.05, 1)]).range([0, plotR]);
-  svg.append('line')
+  var zeroLine = svg.append('line')
     .attr('x1', x(0)).attr('x2', x(0)).attr('y1', 0).attr('y2', H)
     .attr('stroke', '#9db2c6').attr('stroke-width', 1);
-  var barEls = [], labEls = [], hitRows = [];
+  var barEls = [], labEls = [], nameEls = [], hitRows = [], titleEls = [];
   function detail(r) {
     var group = r.everyone
       ? r.family + ' \u2014 everyone at Level ' + r.level + ' in ' + r.family
@@ -1609,11 +1732,12 @@ function(data, root, reduced, d3) {
       '\u2019 \u2014 ' + r.people + ' people in the group.';
   }
   titleY.forEach(function(t){
-    svg.append('text')
+    var tel = svg.append('text')
       .attr('x', 0).attr('y', t.y + 19)
       .style('font-size', '13.5px').style('font-weight', '700').style('fill', '#14497e')
       .style('pointer-events', 'none')
       .text(t.text);
+    titleEls.push({ el: tel, block: t.block });
   });
   rows.forEach(function(r, i) {
     var gy = rowY[i];
@@ -1623,11 +1747,12 @@ function(data, root, reduced, d3) {
     var labPx = 12.5;
     var lw = measure(r.label, FONT);
     if (lw > chartW - 4) labPx = Math.max(10, Math.floor(125 * (chartW - 4) / lw) / 10);
-    svg.append('text')
+    var nameEl = svg.append('text')
       .attr('x', 0).attr('y', gy + 13)
       .style('font-size', labPx + 'px').style('fill', '#1f2a37')
       .style('pointer-events', 'none')
       .text(r.label);
+    nameEls.push(nameEl);
     var barY = gy + 20;
     var bar = svg.append('rect')
       .attr('x', Math.min(x(0), x(r.gap))).attr('y', barY)
@@ -1673,7 +1798,9 @@ function(data, root, reduced, d3) {
   var hitG = svg.append('g');
   hitRows.forEach(function(h) {
     var hit = hitG.append('rect')
-      .attr('class', 'hit')
+      .attr('class', 'hit');
+    h.hit = hit;
+    hit
       .attr('x', 0).attr('y', h.gy).attr('width', chartW).attr('height', rowH)
       .attr('fill', '#ffffff').attr('opacity', 0).style('pointer-events', 'all')
       .attr('tabindex', 0).attr('role', 'button')
@@ -1688,28 +1815,72 @@ function(data, root, reduced, d3) {
       .on('mouseout', function(){ h.bar.attr('stroke-width', 0.5); });
   });
   function applyLine() {
-    var line = +slider.property('value');
+    var line = (data.line != null) ? +data.line : +slider.property('value');
     lineVal.text(line + '%');
-    var n = 0;
+    // ONLY the groups at or above the picked line are drawn. An
+    // earlier build drew every measured group and greyed the ones
+    // under the line — but a greyed bar still carried its triage
+    // label ('Fix the pay' on a 3.0% bar at the 5% line), which
+    // contradicted the flag rule the chart exists to show. Now the
+    // chart is re-laid-out for the picked line: below-line rows and
+    // any block left empty are removed from the drawing entirely,
+    // the remaining rows close up, and the chart's height follows.
+    var vis = rows.map(function(r){ return r.gap >= line; });
+    var drawn = 0;
+    var y = top;
+    var newRowY = new Array(rows.length).fill(-1);
+    var newTitleY = {};
+    blocks.forEach(function(b, bi) {
+      var anyVis = rows.some(function(r, i){ return rowBlock[i] === bi && vis[i]; });
+      if (!anyVis) return;
+      if (b.title) { newTitleY[bi] = y; y += titleH; }
+      rows.forEach(function(r, i) {
+        if (rowBlock[i] === bi && vis[i]) { newRowY[i] = y; y += rowH; drawn++; }
+      });
+    });
+    var newH = y + 8;
+    svg.attr('height', newH);
+    zeroLine.attr('y2', newH);
+    titleEls.forEach(function(t) {
+      if (newTitleY[t.block] == null) t.el.style('display', 'none');
+      else t.el.style('display', null).attr('y', newTitleY[t.block] + 19);
+    });
     rows.forEach(function(r, i) {
-      var on = r.gap >= line;
-      if (on) n++;
-      if (reduced) barEls[i].attr('fill', on ? r.color : '#c3cedb');
-      else barEls[i].transition().duration(300).ease(d3.easeCubicOut).attr('fill', on ? r.color : '#c3cedb');
-      labEls[i].style('opacity', on ? 1 : 0.55);
+      var els = [barEls[i], labEls[i], nameEls[i], hitRows[i].hit];
+      if (!vis[i]) {
+        els.forEach(function(el){ if (el) el.style('display', 'none'); });
+        return;
+      }
+      var gy = newRowY[i];
+      els.forEach(function(el){ if (el) el.style('display', null); });
+      // The surviving rows glide to their new places (one
+      // retargetable transition, the app's ease-out curve) instead
+      // of jumping; with reduced motion they simply land there.
+      if (reduced) {
+        nameEls[i].attr('y', gy + 13);
+        barEls[i].attr('y', gy + 20);
+        labEls[i].attr('y', gy + 33);
+      } else {
+        nameEls[i].transition().duration(300).ease(d3.easeCubicOut).attr('y', gy + 13);
+        barEls[i].transition().duration(300).ease(d3.easeCubicOut).attr('y', gy + 20);
+        labEls[i].transition().duration(300).ease(d3.easeCubicOut).attr('y', gy + 33);
+      }
+      barEls[i].attr('fill', r.color);
+      labEls[i].style('opacity', 1);
+      if (hitRows[i].hit) hitRows[i].hit.attr('y', gy);
     });
     // The count is over EVERY group the check measured, not just the
-    // bars on screen: where the app handed over counts worked out from
-    // the full set (data.counts / data.total), use those; otherwise
-    // count the bars themselves. When some measured groups are not
-    // drawn, the line says so.
+    // bars on screen: where the app handed over counts worked out
+    // from the full set (data.counts / data.total), use those;
+    // otherwise count the drawn bars. When some at-or-above groups
+    // were not handed over to be drawn, the line says so.
     var total = (data.total != null) ? data.total : rows.length;
-    var count = (data.counts && data.counts[line] != null) ? data.counts[line] : n;
+    var count = (data.counts && data.counts[line] != null) ? data.counts[line] : drawn;
     var txt = count + ' of ' + total + ' groups at or above the ' + line + '% line';
-    if (rows.length < total) txt += ' \u2014 showing the ' + rows.length + ' biggest of ' + total + ' groups';
+    if (drawn < count) txt += ' \u2014 showing the ' + drawn + ' biggest of them';
     countTxt.text(txt);
   }
-  slider.on('input', applyLine);
+  if (slider) slider.on('input', applyLine);
   applyLine();
 }
 
@@ -3234,8 +3405,10 @@ def page_fairpay():
     # gender_flag_cells), biggest gap first, showing the 30 biggest —
     # so its flag-line slider recounts honestly at 4% and 6%, not just
     # at the standard 5%. The counts over the full set go over with the
-    # rows, and at the standard line the picture reads exactly as it
-    # always has: the same 20 groups colored, the rest greyed below.
+    # rows. The chart itself draws ONLY the groups at or above the
+    # picked line (see FLAG_BARS_JS): a below-line bar carrying a
+    # 'Fix the pay' label would contradict the flag rule, so below-
+    # line groups are not drawn at all.
     _flag_cells = gender_flag_cells()
     _flag_counts = {line: int((_flag_cells.gap_pct >= line).sum()) for line in (4, 5, 6)}
     _flag_chart = _flag_cells.head(30).copy()
@@ -3266,15 +3439,34 @@ def page_fairpay():
         {"title": "By race, against White", "rows": _race_flag_rows,
          "counts": _race_flag_counts, "total": int(len(_race_cells_all))},
     ]
-    _flag_aria = ("Bar chart of every group the check measured, in two blocks: women against men, and groups by race against White staff; the 30 biggest groups in each block are shown. "
-                  "Each bar is labeled with its gap and the label the check's rule gives it. "
-                  "A slider above the chart moves the flag line between 4% and 6% and recounts the groups at or above it among all the groups measured in both blocks; clicking a bar shows that group's detail beside the chart.")
+    _flag_aria = ("Bar chart of the flagged groups, in two blocks: women against men, and groups by race against White staff. "
+                  "Only the groups at or above the flag line picked above the chart are drawn, and each drawn bar is labeled with its gap and the label the check's rule gives it. "
+                  "A slider above the chart moves the flag line between 4% and 6% and redraws the chart with just the groups at or above it, out of all the groups measured in both blocks; clicking a bar shows that group's detail beside the chart.")
+    # The flag line for the picture is picked HERE, on the page —
+    # not inside the chart's frame — so the app itself holds the
+    # line on every rerun and sizes the frame from the number of
+    # groups that line actually draws (see the height below). An
+    # earlier build kept the line inside the frame and sized the
+    # frame for the fullest (4%) view: at the 5% and 6% lines the
+    # drawing was shorter than its frame and the difference pooled
+    # as blank space under the bars.
+    _flag_line = st.select_slider("Flag line for the picture",
+                                  options=[4, 5, 6], value=5,
+                                  format_func=lambda v: f"{v}%",
+                                  key="flag_line_pct")
     st.caption("Click a bar to see the group's figures beside the chart.")
+    # The rows the picked line draws, and the block titles it leaves
+    # standing (a block with nothing at or above the line drops its
+    # title too — see applyLine in FLAG_BARS_JS) — the frame is
+    # exactly those rows and titles tall, at every line.
+    _n_draw = sum(1 for r in _flag_rows + _race_flag_rows if r["gap"] >= _flag_line)
+    _n_titles = sum(1 for _rows in (_flag_rows, _race_flag_rows)
+                    if any(r["gap"] >= _flag_line for r in _rows))
     d3_component("flaggedGroupsAll", {"blocks": _flag_blocks, "aria": _flag_aria, "panel": "side",
-                                      "counts": _merged_counts,
+                                      "counts": _merged_counts, "line": _flag_line,
                                       "total": int(len(_flag_cells)) + int(len(_race_cells_all))}, FLAG_BARS_JS,
-                 height=(len(_flag_rows) + len(_race_flag_rows)) * 46 + 2 * 28 + 84, aria_label=_flag_aria)
-    st.caption("The table above lists the groups flagged at 5% or bigger. The picture shows every group the check measured — the ones under the 5% line are in it too, greyed out at that line.")
+                 height=_n_draw * 46 + _n_titles * 28 + 84, aria_label=_flag_aria)
+    st.caption("The table above lists the groups flagged at 5% or bigger. The picture draws only the groups at or above the flag line picked above it — move the line and the picture redraws with just those groups.")
     st.write(f"**Cost to fix the problem: {fmt(M['cost_to_fix'])}**")
     st.write("The budget for fixing pay sits on the Money View page, with Finance.")
     st.write("The fix list — one row per person, with the raise each person would get — is on the Export page.")
@@ -3478,23 +3670,24 @@ def page_offer():
         _grants = df[(df.level == _job_level) & (df.equity_grant_value > 0)].equity_grant_value
         if len(_grants):
             _stock4 = int(round(float(_grants.median()) * 4))
-    _job_sig = (_job_fam, _job_level, _job_loc)
-    if st.session_state.get("_offer_job_sig") != _job_sig:
-        st.session_state["_offer_job_sig"] = _job_sig
-        st.session_state["Ab"] = int(round(pred))
-        st.session_state["Abo"] = _aim
-        st.session_state["Ae"] = _stock4
-        st.session_state["Aben"] = 14000
-        st.session_state["Bb"] = int(round(_tmid))
-        st.session_state["Bbo"] = _aim
-        st.session_state["Be"] = _stock4
-        st.session_state["Bben"] = 14000
+    # The eight comparison inputs are keyed BY THE JOB PICKED (title
+    # + location): a new job means new widget keys, so the inputs are
+    # created fresh from this job's figures — Offer A at the best
+    # guess, Offer B at the range middle, the level's bonus aim and
+    # stock figure. An earlier build wrote the new job's figures into
+    # shared session-state keys (Ab, Ae, \u2026) before creating the
+    # widgets, and the already-created widgets kept showing the OLD
+    # job's figures (and $0 stock for a Level 6 job) even though the
+    # state itself had moved. Job-scoped keys make the refill
+    # structural: figures typed over a job's defaults stay with that
+    # job's keys, and picking another job can never inherit them.
+    _offer_ns = f"{_job_labels.index(_job_sel)}x{_loc_labels.index(_job_loc)}"
     def offer(prefix, base_default, bonus_default, stock_default):
         st.markdown(f"**{prefix}**")
-        b=st.number_input(f"{prefix} base salary (per year)", value=base_default, step=1000, key=prefix+"b")
-        bo=st.number_input(f"{prefix} yearly bonus aim (% of base salary)", value=bonus_default, key=prefix+"bo")
-        eq=st.number_input(f"{prefix} stock / ownership award \u2014 total over 4 years", value=stock_default, step=5000, key=prefix+"e")
-        ben=st.number_input(f"{prefix} value of benefits per year", value=14000, step=1000, key=prefix+"ben")
+        b=st.number_input(f"{prefix} base salary (per year)", value=base_default, step=1000, key=f"{prefix}{_offer_ns}b")
+        bo=st.number_input(f"{prefix} yearly bonus aim (% of base salary)", value=bonus_default, key=f"{prefix}{_offer_ns}bo")
+        eq=st.number_input(f"{prefix} stock / ownership award \u2014 total over 4 years", value=stock_default, step=5000, key=f"{prefix}{_offer_ns}e")
+        ben=st.number_input(f"{prefix} value of benefits per year", value=14000, step=1000, key=f"{prefix}{_offer_ns}ben")
         tot=b + b*bo/100 + eq/4 + ben
         return b, tot, eq
     col1,col2=st.columns(2)
@@ -3583,17 +3776,35 @@ def page_offer():
     if _earlier:
         _prev = _earlier[-1]
         st.info(f"**You checked a similar offer this session** \u2014 {_prev['Planned offer']} in {_prev['Location']}: {_prev['Label']}. Its record is in the working record at the bottom of this page.")
-    # The working record is real. Every check run here is noted in this
-    # session's record, which the bottom of this page shows. A check is
-    # logged once per distinct set of inputs for its kind (see
-    # _log_session_check), so re-running the page does not pile up copies.
-    _log_session_check("offer", (of, ol, oloc, amt), {
+    # The working record is real, and the bottom of this page shows it.
+    # A check is logged when the planned salary is ENTERED OR CHANGED
+    # for the job picked — not merely because the job pick changed.
+    # The baseline (the job picked + the salary last logged for it)
+    # is kept in the session: picking a different job re-baselines
+    # without logging, so flipping between jobs never piles up rows
+    # for checks nobody ran. The first time this page runs in a visit
+    # there is no baseline, and the default check is logged once, as
+    # it always has been. _log_session_check's own dedupe still
+    # guards repeats of the identical check.
+    _offer_row = {
         "When": datetime.now().strftime("%Y-%m-%d %H:%M"),
         "Kind of job": of, "Level": ol, "Location": oloc,
         "Planned offer": fmt(amt), "Pay range": f"{fmt(mn)}–{fmt(mx)}",
         "Label": closing_verdict,
-        "Safer offer": (fmt(safer) if closing_verdict != "Safe to offer" else "—")})
-    st.caption("This check has been noted in the working record at the bottom of this page.")
+        "Safer offer": (fmt(safer) if closing_verdict != "Safe to offer" else "—")}
+    _offer_sig_now = (of, ol, oloc)
+    _offer_base = st.session_state.get("_offer_log_baseline")
+    _offer_logged = False
+    if _offer_base is None:
+        _offer_logged = _log_session_check("offer", (of, ol, oloc, amt), _offer_row)
+        st.session_state["_offer_log_baseline"] = (_offer_sig_now, amt)
+    elif tuple(_offer_base[0]) != _offer_sig_now:
+        st.session_state["_offer_log_baseline"] = (_offer_sig_now, amt)
+    elif _offer_base[1] != amt:
+        _offer_logged = _log_session_check("offer", (of, ol, oloc, amt), _offer_row)
+        st.session_state["_offer_log_baseline"] = (_offer_sig_now, amt)
+    if _offer_logged:
+        st.caption("This check has been noted in the working record at the bottom of this page.")
     with st.expander("The check reads — the offer check"):
         st.markdown(
          "The steps below are the method — what the check does for any company. The figures in them are the ones from this check.\n"
@@ -3714,7 +3925,7 @@ def page_compare():
     nav_buttons("5. Compare Pay & Look Ahead")
 
 def page_merit():
-    _pct_now = float(st.session_state.get("merit_pct", 3.0))
+    _pct_now = _current_merit_pct()
     _pic = _merit_picture(_pct_now)
     if _pic["fix_funded"] >= M["cost_to_fix"]:
         _budget_sentence = (f"At the budget you've set ({_pct_now:g}%), the pot is {fmt(_pic['pool'])}: "
@@ -3734,6 +3945,13 @@ def page_merit():
     st.caption("The yearly round of pay raises is called the merit cycle ('merit' means raises linked to how well someone works). The order the money is spent in is written down and approved by a person: 1) people paid below the low end of their range, 2) the 'Fix the pay' fairness groups, 3) raises for strong work, with whatever is left.")
     st.write("Move the slider and every figure on this page updates.")
     pct=st.slider("Raise budget (% of all base pay)",0.0,6.0,3.0,0.25, key="merit_pct")
+    # Mirror the slider's value into a PLAIN session key the moment
+    # it is set. The slider's own widget state is dropped once this
+    # page is left, so anything reading the pot from another page —
+    # the chat's person-raise answer, the Export raise list — fell
+    # back to the 3% default and disagreed with this page. The plain
+    # key survives, and _current_merit_pct reads it first.
+    st.session_state["merit_pct_live"] = float(pct)
     st.caption("The scale runs from 0% to 6%.")
     need1=M["cost_below_min"]; need2=M["cost_adjust_groups"]
     pool, used1, used2, left = raise_split(pct)
@@ -3860,6 +4078,12 @@ def page_merit():
         st.caption("The table above has the same money by kind of job; this picture only makes the split easier to compare.")
     st.write("The raise list from this budget — a file your payroll system can read — is on the Export page.")
     st.markdown("#### How one person's raise is built — pick an employee")
+    # The breakdown reads the pot back from session state (the value
+    # the slider just set there), not from a figure captured earlier
+    # in the run — so its words and figures always follow the slider,
+    # and the shared helper behind it keeps this page and the chat's
+    # person-raise answer in agreement.
+    pct = _current_merit_pct()
     _raise_frame = _raise_list_frame(pct)
     _raise_ids = list(_raise_frame["Employee ID"])
     _ordered_ids = _raise_ids + [e for e in df.employee_id if e not in set(_raise_ids)]
@@ -4196,6 +4420,12 @@ def page_ask():
 
     st.write("Have a question? Ask the chatbot.")
     st.write("The chatbot explains any number in this app and how it was built — including how a person's raise was worked out, piece by piece.")
+    # The full chat section lives HERE, in this page's own flow — the
+    # one page that carries it as content. Every other page meets the
+    # chat only through the floating button and its drawer (see
+    # render_ask_chat), so no other page's flow ends with a chat
+    # section after its own last block.
+    _chat_contents("chat_form_page", in_page=True)
     with st.expander("The check reads — how we got here in the answers"):
         st.markdown(
          "The steps below are the method — what the answers do for any company. The figures in them are the ones from this check.\n"
@@ -4377,7 +4607,7 @@ def page_export():
         _byfam_csv = "Kind of job,Fix money\n"
     st.download_button("Download where the fix money goes, by kind of job",
                        _byfam_csv, file_name="fix-money-by-kind-of-job.csv", mime="text/csv")
-    _raise_pct = float(st.session_state.get("merit_pct", 3.0))
+    _raise_pct = _current_merit_pct()
     st.download_button("Download the raise list from the current budget \u2014 a file your payroll system can read",
                        _raise_list_frame(_raise_pct).to_csv(index=False),
                        file_name="merit-raise-list.csv", mime="text/csv")
