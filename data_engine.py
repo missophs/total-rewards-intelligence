@@ -54,6 +54,16 @@ FAMILIES = {
  "Clinical / Healthcare":1.12,"Manufacturing":0.92,"Finance & Accounting":1.10,
  "Human Resources":0.98,"Engineering & Tech":1.25,"Marketing":1.02,"Admin / Support":0.82}
 LOCATIONS = {"New York":1.25,"San Francisco":1.30,"Austin":1.05,"Chicago":1.08,"Denver":1.02,"London":1.15,"Remote US":1.00}
+
+def _cost_center_for(family):
+    """Stable budget code per kind of job (CC-100 to CC-900, by the
+    family's place in FAMILIES). Deliberately NOT Python's hash():
+    that is salted per process, so the codes — and which team reads
+    furthest over its planned budget — changed on every restart."""
+    try:
+        return f"CC-{list(FAMILIES).index(family) % 9 + 1}00"
+    except ValueError:
+        return "CC-100"
 LEVEL_EXPERIENCE = {1:"about 0\u20132 years",2:"about 2\u20134 years",3:"about 4\u20136 years",4:"about 6\u20139 years",
  5:"about 9\u201312 years",6:"about 12\u201315 years",7:"about 15\u201318 years",8:"about 18 or more years"}
 LEVEL_MID_BASE = 42000.0
@@ -213,7 +223,7 @@ def generate_employees(n=2500, seed=SEED, female_bias=0.030, nonbinary_bias=0.02
             tenure_years=float(tenure[i]), performance=int(perf[i]), base_salary=round(base),
             bonus=round(bonus), equity_grant_value=round(eq), overtime=round(overtime),
             benefits_score=benefits_score, band_min=mn, band_mid=mid, band_max=mx,
-            department=f"{fam} — {loc}", cost_center=f"CC-{abs(hash(fam))%9+1}00"))
+            department=f"{fam} — {loc}", cost_center=_cost_center_for(fam)))
     df=pd.DataFrame(rows)
     # Fictional names, drawn from a SEPARATE random stream (its own seed), so
     # every pay figure above stays bit-identical to the data before names
@@ -442,7 +452,7 @@ RACE_MIN_GROUP = 30  # smallest group size for a company-wide leftover gap to be
 
 def race_audit(df):
     """The same fairness check as the gender audit, with race/ethnicity as the
-    lens instead. Fair reasons held equal: kind of job, level, place of work,
+    lens instead. Fair reasons held equal: kind of job, level, location,
     time in the job, performance. White staff are the comparison group (the
     largest group). Returns a dict of DataFrames and figures for Page 3."""
     out={}
@@ -546,7 +556,7 @@ def race_audit_by_population(df):
     """Leftover pay gap by race group within three populations — all staff,
     women only, and men only — for the Fair Pay page's combined race chart.
     One consistent method for all three views: the identical fair-reasons
-    check as race_audit (kind of job, level, place of work, time in the job,
+    check as race_audit (kind of job, level, location, time in the job,
     performance held equal), run inside the selected population, with that
     population's White staff — its largest group — as the comparison.
     The 'All staff' view therefore matches race_audit's by_group figures.
@@ -683,7 +693,7 @@ def prepare_staff_list(raw, load_factor=LOAD_FACTOR):
     app's own formula, anchored on the file itself: each kind of job's
     Level 1 middle is the middle pay of that kind of job's Level 1 people
     IN THE FILE, the middle grows x1.27 per level, is adjusted by the
-    app's place factor for the place of work (1.00 for a place the app
+    app's place factor for the location (1.00 for a place the app
     does not know), and the range runs from 15% under the middle to 15%
     over it. The returned frame is marked (frame.attrs['bands_from_file'])
     so the page can state plainly which happened."""
@@ -745,7 +755,7 @@ def prepare_staff_list(raw, load_factor=LOAD_FACTOR):
     if "department" not in d.columns:
         d["department"] = d.family.astype(str) + " \u2014 " + d.location.astype(str)
     if "cost_center" not in d.columns:
-        d["cost_center"] = d.family.map(lambda f: f"CC-{abs(hash(f)) % 9 + 1}00")
+        d["cost_center"] = d.family.map(_cost_center_for)
     if "age_band" not in d.columns:
         d["age_band"] = "30-39"
     if "benefits_score" not in d.columns:
