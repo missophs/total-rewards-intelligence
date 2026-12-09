@@ -3714,13 +3714,16 @@ def page_leader():
     st.caption("The system re-costs the whole company — every person, every piece — the moment a slider moves. A costing like this by hand takes days and is out of date before it is finished.")
     st.markdown("#### How the cost moves — today's cost to this scenario, piece by piece")
     _bridge_labels = ["Today's total people cost","Pay raises","Net new people","Keeping up with market pay rises","Fixing the fair-pay problems","New total people cost"]
-    # The chart's own labels are the same names over two lines: at
-    # one line each they overlapped each other and the last ran off
-    # the right edge of the frame. The table under the chart keeps
-    # the full one-line names.
-    _bridge_chart_labels = [["Today's total", "people cost"], "Pay raises", ["Net new", "people"],
-                            ["Keeping up with", "market pay rises"], ["Fixing the", "fair-pay problems"],
-                            ["New total", "people cost"]]
+    # The chart's own labels are SHORT by construction — every line
+    # at most 13 characters — because the two-line versions still
+    # ran into each other live ("Keeping up with / market pay rises"
+    # collided with "Fixing the / fair-pay problems"). The table
+    # under the chart keeps the full one-line names, and the tooltip
+    # and the click readout use the full names too (looked up by
+    # position in _bridge_labels, never the short chart label).
+    _bridge_chart_labels = [["Today's", "total"], "Pay raises", ["New", "people"],
+                            ["Market", "rises"], ["Fair-pay", "fixes"],
+                            ["New", "total"]]
     _bridge_values = [float(M["total_labor_cost"]), float(sc["raises"]), float(sc["hires"]), float(sc["drift"]), float(sc["fix"]), float(new_cost)]
     _bridge_config = {
         "type": "bar",
@@ -3737,10 +3740,19 @@ def page_leader():
         "plugins": ["__PIN_PLUGIN__"],
     }
     st.caption("Click on each bar to find the exact amount — it shows on the chart.")
+    _bridge_names_js = json.dumps(_bridge_labels)
+    _bridge_pin_js = (
+        "function(evt, elements, chart) {"
+        " if (!elements || !elements.length) return;"
+        " var el = elements[0];"
+        " var v = chart.data.datasets[el.datasetIndex].data[el.index];"
+        " var names = " + _bridge_names_js + ";"
+        " chart.$pinText = names[el.index] + ': $' + Math.round(Number(v)).toLocaleString('en-US');"
+        " chart.update(); }")
     chartjs_chart("costBridgeChart", _bridge_config, height=300, js_replacements={
-        "__BRIDGE_TOOLTIP__": "function(context) { var l = context.label; if (Array.isArray(l)) l = l.join(' '); return l + ': $' + Math.round(Number(context.parsed.y)).toLocaleString('en-US'); }",
+        "__BRIDGE_TOOLTIP__": "function(context) { var names = " + _bridge_names_js + "; return names[context.dataIndex] + ': $' + Math.round(Number(context.parsed.y)).toLocaleString('en-US'); }",
         "__MONEY_TICK__": "function(value) { return '$' + Math.round(Number(value)).toLocaleString('en-US'); }",
-        "__PIN_CLICK__": PIN_CLICK_MONEY_JS,
+        "__PIN_CLICK__": _bridge_pin_js,
         "__PIN_PLUGIN__": PIN_PLUGIN_JS,
     }, aria_label="Bar chart of how the cost moves from today's total people cost to this scenario's new total, piece by piece: pay raises, net new people, keeping up with market pay rises, and fixing the fair-pay problems. The table under the chart has the same figures.")
     _bridge = pd.DataFrame({
