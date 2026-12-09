@@ -5,456 +5,335 @@
 <style>
   html, body { margin:0; padding:0; background:transparent;
                font-family:Arial, sans-serif; }
-  #ladder3d { width:100%; height:300px; position:relative; cursor:pointer; }
+  #ladder-wrap { width:100%; height:300px; position:relative; cursor:pointer; }
   #ladder-loading { padding:18px 6px; color:#5a6b7d; font-size:15px; }
-  #ladder2d { display:none; width:100%; height:300px; }
-  #ladder3d-fallback { display:none; padding:14px 6px; color:#333; line-height:1.5; }
+  #ladder-canvas { display:block; width:100%; height:300px; }
+  #ladder-fallback { display:none; padding:14px 6px; color:#333; line-height:1.5; }
 </style>
-<script src="https://cdn.jsdelivr.net/npm/streamlit-component-lib@2.0.0/dist/streamlit-component-lib.js"></script>
-<script>
-  // The Streamlit component handshake, using the OFFICIAL component
-  // library. setComponentReady() is the FIRST script action in this
-  // file: nothing runs before it — no three.js, no scene code — so the
-  // app always hears that the component is here. If the library itself
-  // could not be fetched, the same protocol is spoken with raw
-  // postMessage calls instead, so the handshake still completes.
-  var __S = window.Streamlit || null;
-  if (__S) {
-    __S.setComponentReady();
-  } else {
-    window.parent.postMessage({ type: "streamlit:componentReady", apiVersion: 1 }, "*");
-  }
-
-  // Shared state between this handshake script and the scene script
-  // below: the latest render args, the scene's args handler (once it
-  // registers), whether any render event has arrived, and the click
-  // counter both the 3D scene and the 2D fallback report through.
-  window.__ladder = { args: null, handler: null, gotRender: false, clicks: 0 };
-
-  function __setHeight(h) {
-    if (__S) { __S.setFrameHeight(h); }
-    else { window.parent.postMessage({ type: "streamlit:setFrameHeight", height: h }, "*"); }
-  }
-  window.__ladderSetHeight = __setHeight;
-
-  // A bar click, from either renderer: light-up happens in the scene
-  // itself; here the click is counted and reported as the component
-  // value, {step, clicks} — the shape the app has always read.
-  window.__ladderSendStep = function (stepCode) {
-    window.__ladder.clicks += 1;
-    var value = { step: stepCode, clicks: window.__ladder.clicks };
-    if (__S) { __S.setComponentValue(value); }
-    else { window.parent.postMessage({ type: "streamlit:setComponentValue", value: value }, "*"); }
-  };
-
-  window.__ladderShowFallback = function () {
-    var f = document.getElementById('ladder3d-fallback'); if (f) f.style.display = 'block';
-    var c = document.getElementById('ladder3d'); if (c) c.style.display = 'none';
-    __setHeight(120);
-  };
-
-  function __onRenderArgs(args) {
-    window.__ladder.gotRender = true;
-    window.__ladder.args = args;
-    __setHeight(308);
-    if (window.__ladder.handler) window.__ladder.handler(args);
-  }
-  if (__S) {
-    __S.events.addEventListener(__S.RENDER_EVENT, function (event) {
-      __onRenderArgs(event.detail.args);
-    });
-  } else {
-    window.addEventListener("message", function (e) {
-      if (e.data && e.data.type === "streamlit:render") __onRenderArgs(e.data.args);
-    });
-  }
-  __setHeight(308);
-
-  // If no render event has arrived within a few seconds, the app has
-  // not been able to reach this component at all: say so in visible
-  // words rather than leaving an empty strip. If a render does arrive
-  // later, the scene script hides the words again and builds.
-  setTimeout(function () {
-    if (!window.__ladder.gotRender) window.__ladderShowFallback();
-  }, 6000);
-</script>
 </head>
 <body>
-<div id="ladder3d" role="img" aria-label="3D picture of the career ladder: one rising bar per level, the height of each bar is the middle pay for that level. Click a bar to light it up and read that step above.">
+<div id="ladder-wrap" role="img" aria-label="Picture of the career ladder: one rising bar per level, the height of each bar is the middle pay for that level. Click a bar to light it up and read that step above.">
   <div id="ladder-loading">The career ladder is loading…</div>
-  <canvas id="ladder2d"></canvas>
+  <canvas id="ladder-canvas"></canvas>
 </div>
-<div id="ladder3d-fallback">
+<div id="ladder-fallback">
   The picture of the career ladder could not load on this device. In words: the levels rise
   step by step from Level 1 to Level 8, and the height of each step is the middle pay for that
   level. Level 5 has two steps — 5A Director and 5B Senior Director — and they stand at the same
   height because they share one pay range. The table just below shows every step's pay range in numbers.
 </div>
-<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
 <script>
-  // The scene. Plain script, global THREE from the UMD build above —
-  // no ES modules, no import maps anywhere in this component.
-  var HEIGHT = 300;
-  var state = { builtKey: null, selected: null, boxes: [], group: null,
-                scene: null, camera: null, renderer: null, reduced: false,
-                mode: null, args: null, rects: [] };
+  // The career ladder, fully self-contained: this file makes ZERO
+  // external network requests. The Streamlit component protocol is
+  // spoken by hand with raw postMessage (no component library), and
+  // the ladder is drawn on a plain Canvas 2D in isometric projection
+  // (no three.js, no WebGL) — the same layered blues, the same teal
+  // Level 5 pair, the same labels the 3D scene had.
+  //
+  // Why: the declared-component iframe is the one visual in this app
+  // served as a separate HTTP document, and every earlier build of it
+  // depended on scripts fetched from CDNs inside that document (the
+  // component library from jsDelivr, three.js from cdnjs). On
+  // Streamlit Cloud the box rendered empty. Everything the component
+  // needs is now in this one file, so if the document is served at
+  // all, the ladder boots.
 
-  function hideLoading() {
-    var l = document.getElementById('ladder-loading');
-    if (l) l.style.display = 'none';
+  // ---- the protocol, first thing ----
+  function post(msg) { window.parent.postMessage(msg, "*"); }
+  post({ type: "streamlit:componentReady", apiVersion: 1 });
+  post({ type: "streamlit:setFrameHeight", height: 308 });
+
+  var FRAME_H = 308;
+  var state = { args: null, gotRender: false, clicks: 0, selected: null,
+                builtKey: null, hit: [], angle: -0.30, grow: 99,
+                reduced: !!(window.matchMedia &&
+                            window.matchMedia("(prefers-reduced-motion: reduce)").matches) };
+
+  function setHeight(h) { post({ type: "streamlit:setFrameHeight", height: h }); }
+
+  function showFallback() {
+    var f = document.getElementById("ladder-fallback");
+    var w = document.getElementById("ladder-wrap");
+    if (f) f.style.display = "block";
+    if (w) w.style.display = "none";
+    setHeight(120);
   }
   function hideWords() {
-    var f = document.getElementById('ladder3d-fallback');
-    if (f) f.style.display = 'none';
-    var c = document.getElementById('ladder3d');
-    if (c) c.style.display = 'block';
+    var f = document.getElementById("ladder-fallback");
+    var w = document.getElementById("ladder-wrap");
+    if (f) f.style.display = "none";
+    if (w) w.style.display = "block";
+  }
+  function hideLoading() {
+    var l = document.getElementById("ladder-loading");
+    if (l) l.style.display = "none";
   }
 
-  // ---------- shared label drawing (words never ride on colour alone) ----------
+  // If no render message has arrived within a few seconds, the app has
+  // not been able to reach this component: say so in visible words
+  // rather than leaving an empty strip. A later render still builds.
+  setTimeout(function () { if (!state.gotRender) showFallback(); }, 6000);
+
+  window.addEventListener("message", function (e) {
+    if (e.data && e.data.type === "streamlit:render") onRender(e.data.args);
+  });
+
+  // ---- geometry: the 3D scene's proportions, projected isometrically ----
+  var HEIGHT = 300;
+  var TOP = 4.0;          // the tallest bar's height, in world units
+  var SPACING = 1.75, BAR_W = 1.2, BAR_D = 1.5;
+  var DEPTH_K = 0.42;     // how far depth pushes a point down-screen
+  var FRONT = -0.30;      // the frontal three-quarter angle
+  var SWAY_AMP = 0.10;    // the sway rocks a few degrees either side
+  var SWAY_SPEED = 0.25;
+
+  function project(x, y, z, a, S, cx, gy) {
+    var rx = x * Math.cos(a) - z * Math.sin(a);
+    var rz = x * Math.sin(a) + z * Math.cos(a);
+    return [cx + rx * S, gy - y * S + rz * S * DEPTH_K, rz];
+  }
+
+  function lerpColor(c1, c2, t) {
+    return [Math.round(c1[0] + (c2[0] - c1[0]) * t),
+            Math.round(c1[1] + (c2[1] - c1[1]) * t),
+            Math.round(c1[2] + (c2[2] - c1[2]) * t)];
+  }
+  function shade(c, f) {
+    return [Math.max(0, Math.min(255, Math.round(c[0] * f))),
+            Math.max(0, Math.min(255, Math.round(c[1] * f))),
+            Math.max(0, Math.min(255, Math.round(c[2] * f)))];
+  }
+  function css(c) { return "rgb(" + c[0] + "," + c[1] + "," + c[2] + ")"; }
+  var LIGHT = [0x8f, 0xc1, 0xee], DARK = [0x14, 0x49, 0x7e], TEAL = [0x14, 0xb8, 0xa6];
+  function baseColor(i, n, label) {
+    if (label === "L5A" || label === "L5B") return TEAL;
+    return lerpColor(LIGHT, DARK, n > 1 ? i / (n - 1) : 0);
+  }
+
+  // The visible faces of one bar at azimuth a: the top, plus whichever
+  // vertical faces turn toward the viewer — each as a screen polygon
+  // with its depth, so bars and faces can be painted far-to-near.
+  function barFaces(cx, h, a, S, ox, gy) {
+    var x0 = cx - BAR_W / 2, x1 = cx + BAR_W / 2;
+    var z0 = -BAR_D / 2, z1 = BAR_D / 2;
+    function P(x, y, z) { return project(x, y, z, a, S, ox, gy); }
+    var defs = [
+      { name: "top",   n: [0, 1, 0],  poly: [P(x0, h, z0), P(x1, h, z0), P(x1, h, z1), P(x0, h, z1)] },
+      { name: "front", n: [0, 0, 1],  poly: [P(x0, 0, z1), P(x1, 0, z1), P(x1, h, z1), P(x0, h, z1)] },
+      { name: "back",  n: [0, 0, -1], poly: [P(x0, 0, z0), P(x1, 0, z0), P(x1, h, z0), P(x0, h, z0)] },
+      { name: "left",  n: [-1, 0, 0], poly: [P(x0, 0, z0), P(x0, 0, z1), P(x0, h, z1), P(x0, h, z0)] },
+      { name: "right", n: [1, 0, 0],  poly: [P(x1, 0, z0), P(x1, 0, z1), P(x1, h, z1), P(x1, h, z0)] }
+    ];
+    var out = [];
+    defs.forEach(function (d) {
+      var nrz = d.n[0] * Math.sin(a) + d.n[2] * Math.cos(a);
+      if (d.name === "top" || nrz > 0.02) {
+        var cz = 0;
+        d.poly.forEach(function (p) { cz += p[2]; });
+        out.push({ name: d.name, poly: d.poly, cz: cz / d.poly.length });
+      }
+    });
+    out.sort(function (p, q) { return p.cz - q.cz; });
+    return out;
+  }
+
+  // ---- labels: words never ride on colour alone ----
   function roundRectPath(g, x, y, w, h, r) {
     g.beginPath();
     if (g.roundRect) { g.roundRect(x, y, w, h, r); }
     else { g.rect(x, y, w, h); }
   }
   function paintLabel(g, cx, cy, w, h, step, selected) {
-    if (selected) { g.fillStyle = '#14497e'; g.strokeStyle = '#0b3d6b'; }
-    else { g.fillStyle = 'rgba(255,255,255,0.94)'; g.strokeStyle = '#9db8d2'; }
+    if (selected) { g.fillStyle = "#14497e"; g.strokeStyle = "#0b3d6b"; }
+    else { g.fillStyle = "rgba(255,255,255,0.94)"; g.strokeStyle = "#9db8d2"; }
     g.lineWidth = Math.max(selected ? h * 0.05 : h * 0.033, 1.5);
     roundRectPath(g, cx - w / 2, cy - h / 2, w, h, h * 0.15);
     g.fill(); g.stroke();
-    g.fillStyle = selected ? '#ffffff' : '#12395e';
-    g.textAlign = 'center'; g.textBaseline = 'middle';
-    g.font = 'bold ' + Math.round(h * 0.42) + 'px Arial, sans-serif';
+    g.fillStyle = selected ? "#ffffff" : "#12395e";
+    g.textAlign = "center"; g.textBaseline = "middle";
+    g.font = "bold " + Math.round(h * 0.42) + "px Arial, sans-serif";
     g.fillText(step.label, cx, cy - h * 0.14);
-    g.font = (selected ? 'bold ' : '') + Math.round(h * 0.28) + 'px Arial, sans-serif';
+    g.font = (selected ? "bold " : "") + Math.round(h * 0.28) + "px Arial, sans-serif";
     g.fillText(step.pay, cx, cy + h * 0.24);
   }
 
-  // ---------- the 2D fallback: same bars, same clicks, drawn flat ----------
-  // Used whenever WebGL or the three.js CDN is unavailable, so the
-  // component never renders as an empty strip again.
-  function barColor(i, n, label) {
-    if (label === 'L5A' || label === 'L5B') return '#14b8a6';
-    var t = n > 1 ? i / (n - 1) : 0;
-    var a = [0x8f, 0xc1, 0xee], b = [0x14, 0x49, 0x7e];
-    var c = a.map(function (v, k) { return Math.round(v + (b[k] - v) * t); });
-    return 'rgb(' + c[0] + ',' + c[1] + ',' + c[2] + ')';
-  }
-
-  function draw2D(args) {
-    var container = document.getElementById('ladder3d');
-    var canvas = document.getElementById('ladder2d');
-    if (!canvas || !canvas.getContext) { window.__ladderShowFallback(); return; }
-    var g = canvas.getContext('2d');
-    if (!g) { window.__ladderShowFallback(); return; }
-    state.mode = '2d';
-    state.args = args;
-    hideWords(); hideLoading();
-    // if a WebGL canvas got appended before its build failed, take it
-    // out — the flat drawing is the only picture now
-    var others = container.querySelectorAll('canvas');
-    for (var k = 0; k < others.length; k++) {
-      if (others[k] !== canvas) others[k].remove();
-    }
-    canvas.style.display = 'block';
+  // ---- one frame ----
+  function drawFrame(a, growT) {
+    var wrap = document.getElementById("ladder-wrap");
+    var canvas = document.getElementById("ladder-canvas");
+    if (!wrap || !canvas || !canvas.getContext) return false;
+    var g = canvas.getContext("2d");
+    if (!g) return false;
+    var args = state.args;
     var steps = args.steps;
-    var W = container.clientWidth || 640;
+    var W = wrap.clientWidth || 640;
     var dpr = Math.min(window.devicePixelRatio || 1, 2);
-    canvas.width = W * dpr; canvas.height = HEIGHT * dpr;
+    if (canvas.width !== Math.round(W * dpr) || canvas.height !== Math.round(HEIGHT * dpr)) {
+      canvas.width = Math.round(W * dpr);
+      canvas.height = Math.round(HEIGHT * dpr);
+    }
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, W, HEIGHT);
-    var groundY = HEIGHT - 30;
+    var gy = HEIGHT - 46, cx = W / 2;
+    // Fit: the scale is the smaller of what the width allows (the full
+    // span of the bars at this angle) and what the height allows (the
+    // tallest bar plus its label above it).
+    var span = 0;
+    [-8.4, 8.4].forEach(function (x) {
+      [-BAR_D / 2, BAR_D / 2].forEach(function (z) {
+        span = Math.max(span, Math.abs(project(x, 0, z, a, 1, 0, 0)[0]));
+      });
+    });
+    var S = Math.min((W / 2 - 8) / span, (gy - 66) / TOP);
     // the ground the bars stand on
-    g.fillStyle = '#dfe9f4';
+    var gp = [project(-8.4, 0, -2.0, a, S, cx, gy), project(8.4, 0, -2.0, a, S, cx, gy),
+              project(8.4, 0, 2.0, a, S, cx, gy), project(-8.4, 0, 2.0, a, S, cx, gy)];
+    g.fillStyle = "#dfe9f4";
     g.beginPath();
-    g.moveTo(6, groundY + 14); g.lineTo(W - 6, groundY + 14);
-    g.lineTo(W - 26, groundY); g.lineTo(26, groundY); g.closePath(); g.fill();
+    gp.forEach(function (p, i) { if (i === 0) g.moveTo(p[0], p[1]); else g.lineTo(p[0], p[1]); });
+    g.closePath(); g.fill();
+
     var maxMid = Math.max.apply(null, steps.map(function (s) { return s.mid; }));
-    var slot = W / steps.length;
-    var barW = Math.min(64, slot * 0.6);
-    var maxBarH = groundY - 74;
-    state.rects = [];
-    steps.forEach(function (step, i) {
-      var cx = slot * i + slot / 2;
-      var h = Math.max((step.mid / maxMid) * maxBarH, 4);
-      var on = (step.code === state.selected);
-      g.fillStyle = barColor(i, steps.length, step.label);
-      g.fillRect(cx - barW / 2, groundY - h, barW, h);
-      if (on) {
-        g.fillStyle = 'rgba(47,111,237,0.38)';
-        g.fillRect(cx - barW / 2, groundY - h, barW, h);
-        g.strokeStyle = '#2f6fed'; g.lineWidth = 3;
-        g.strokeRect(cx - barW / 2, groundY - h, barW, h);
-      }
-      // 5B's label rides a little higher than 5A's, as in the 3D scene:
-      // the pair share one step height, so the stagger keeps their two
-      // labels from sitting as one block.
-      var lift = (step.label === 'L5B') ? 16 : 0;
-      var lw = Math.max(barW + 16, 72), lh = 44;
-      var lx = Math.min(Math.max(cx, lw / 2 + 2), W - lw / 2 - 2);
-      paintLabel(g, lx, groundY - h - 30 - lift, lw, lh, step, on);
-      state.rects.push({ code: step.code, x0: cx - slot / 2, x1: cx + slot / 2,
-                         y0: groundY - h - 56 - lift, y1: groundY });
-    });
-    window.__ladderSetHeight(308);
-  }
-
-  var cv = document.getElementById('ladder2d');
-  if (cv) {
-    cv.addEventListener('click', function (ev) {
-      if (state.mode !== '2d') return;
-      var rect = cv.getBoundingClientRect();
-      // the canvas CSS box is the layout box: client coords map 1:1
-      var px = ev.clientX - rect.left, py = ev.clientY - rect.top;
-      for (var i = 0; i < state.rects.length; i++) {
-        var r = state.rects[i];
-        if (px >= r.x0 && px <= r.x1 && py >= r.y0 && py <= r.y1) {
-          state.selected = r.code;
-          draw2D(state.args);
-          window.__ladderSendStep(r.code);
-          return;
-        }
-      }
-    });
-  }
-
-  // ---------- the 3D scene ----------
-  function makeLabelTexture(step, selected) {
-    var c2 = document.createElement('canvas'); c2.width = 768; c2.height = 384;
-    var g = c2.getContext('2d');
-    paintLabel(g, 384, 192, 648, 268, step, selected);
-    var tex = new THREE.CanvasTexture(c2);
-    tex.encoding = THREE.sRGBEncoding;
-    return tex;
-  }
-
-  function applySelection(code) {
-    state.selected = code;
-    state.boxes.forEach(function (b) {
-      var on = (b.step.code === code);
-      // The lit bar: its material glows (emissive) AND its label is
-      // redrawn filled navy with white, bolder words — the light-up
-      // never rides on one signal alone.
-      b.mesh.material.emissive.setHex(on ? 0x2f6fed : 0x000000);
-      b.mesh.material.emissiveIntensity = on ? 0.55 : 0;
-      var old = b.spr.material.map;
-      b.spr.material.map = makeLabelTexture(b.step, on);
-      b.spr.material.needsUpdate = true;
-      if (old) old.dispose();
-    });
-    if (state.reduced && state.renderer) {
-      state.renderer.render(state.scene, state.camera);
-    }
-  }
-
-  function setGrow(t) {
-    state.boxes.forEach(function (b) {
-      var p = Math.min(Math.max((t - b.delay) / 0.9, 0), 1);
+    var bars = steps.map(function (step, i) {
+      var bx = (i - (steps.length - 1) / 2) * SPACING;
+      var p = Math.min(Math.max((growT - i * 0.13) / 0.9, 0), 1);
       var e = 1 - Math.pow(1 - p, 3);
-      b.mesh.scale.y = Math.max(b.target * e, 0.001);
-      b.spr.material.opacity = e;
+      return { step: step, i: i, bx: bx, h: (step.mid / maxMid) * TOP * e,
+               full: (step.mid / maxMid) * TOP, ease: e,
+               depth: project(bx, 0, 0, a, S, cx, gy)[2] };
     });
+    bars.sort(function (p, q) { return p.depth - q.depth; });
+    state.hit = [];
+    var labels = [];
+    bars.forEach(function (b) {
+      var on = (b.step.code === state.selected);
+      var base = baseColor(b.i, steps.length, b.step.label);
+      if (on) base = shade(base, 1.22);
+      var polys = [];
+      barFaces(b.bx, Math.max(b.h, 0.001), a, S, cx, gy).forEach(function (f) {
+        var col = f.name === "top" ? shade(base, 1.28)
+                : f.name === "front" ? base : shade(base, 0.66);
+        g.fillStyle = css(col);
+        g.beginPath();
+        f.poly.forEach(function (p, i) { if (i === 0) g.moveTo(p[0], p[1]); else g.lineTo(p[0], p[1]); });
+        g.closePath(); g.fill();
+        if (on) { g.strokeStyle = "#14497e"; g.lineWidth = 2.5; g.stroke(); }
+        polys.push(f.poly.map(function (p) { return [p[0], p[1]]; }));
+      });
+      state.hit.push({ code: b.step.code, polys: polys });
+      var tc = project(b.bx, b.full, 0, a, S, cx, gy);
+      // 5B's label rides a little higher than 5A's: the pair share one
+      // step height, so the stagger keeps their two labels from
+      // sitting as one block.
+      var lift = (b.step.label === "L5B") ? 14 : 0;
+      labels.push({ x: tc[0], y: tc[1] - 36 - lift, step: b.step, on: on, e: b.ease });
+    });
+    labels.forEach(function (l) {
+      g.globalAlpha = l.e;
+      paintLabel(g, l.x, l.y, 78, 46, l.step, l.on);
+      g.globalAlpha = 1;
+    });
+    return true;
   }
 
-  function build3D(args) {
-    var steps = args.steps;
-    var container = document.getElementById('ladder3d');
-    // a rebuild (a new kind of job) replaces the old scene's canvas —
-    // but never the loading line or the 2D fallback canvas, which
-    // share this container
-    var olds = container.querySelectorAll('canvas');
-    for (var k = 0; k < olds.length; k++) {
-      if (olds[k].id !== 'ladder2d') olds[k].remove();
-    }
-    var c2d = document.getElementById('ladder2d');
-    if (c2d) c2d.style.display = 'none';
-    var renderer = new THREE.WebGLRenderer({ antialias: true, alpha: true });
-    renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-    renderer.setSize(container.clientWidth, HEIGHT);
-    renderer.outputEncoding = THREE.sRGBEncoding;
-    container.appendChild(renderer.domElement);
-    state.renderer = renderer;
-    state.mode = '3d';
-    state.args = args;
-    state.boxes = [];
-    state.reduced = !!(window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches);
-
-    var scene = new THREE.Scene();
-    state.scene = scene;
-    // The frame is 300px tall and the camera sits closer and lower,
-    // aimed at the middle of the bars — so the bars fill the picture
-    // instead of sitting low in a tall frame.
-    var camera = new THREE.PerspectiveCamera(40, container.clientWidth / HEIGHT, 0.1, 100);
-    state.camera = camera;
-    var CAM_TARGET = new THREE.Vector3(0, 2.15, 0);
-    var CAM_DIR = new THREE.Vector3(0, 4.4, 12.6).normalize();
-    var CAM_DIST = 13.0;
-    function placeCamera() {
-      // On narrow frames, pull back so the full width of the ladder stays in view.
-      var pull = Math.max(1, 1.85 / Math.max(camera.aspect, 0.8));
-      camera.position.copy(CAM_TARGET).addScaledVector(CAM_DIR, CAM_DIST * pull);
-      camera.lookAt(CAM_TARGET);
-    }
-    placeCamera();
-
-    scene.add(new THREE.HemisphereLight(0xffffff, 0x33475e, 0.95));
-    var key = new THREE.DirectionalLight(0xffffff, 1.6); key.position.set(5, 10, 6); scene.add(key);
-    var fill = new THREE.DirectionalLight(0xbfd9ff, 0.5); fill.position.set(-6, 4, -4); scene.add(fill);
-
-    // Gentle sway, never a full turn: the group rocks around a frontal
-    // three-quarter angle (FRONT_ANGLE) by at most SWAY_AMPLITUDE radians, so
-    // the steps and labels stay readable at every point of the cycle.
-    var FRONT_ANGLE = -0.30;
-    var SWAY_AMPLITUDE = 0.38;
-    var SWAY_SPEED = 0.25;
-    var group = new THREE.Group();
-    group.rotation.y = FRONT_ANGLE;
-    scene.add(group);
-    state.group = group;
-
-    var ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(20, 9),
-      new THREE.MeshStandardMaterial({ color: 0xdfe9f4, roughness: 1 }));
-    ground.rotation.x = -Math.PI / 2;
-    group.add(ground);
-
-    var maxMid = Math.max.apply(null, steps.map(function (s) { return s.mid; }));
-    var TOP = 4.3, SPACING = 1.75, W = 1.2, D = 1.5;
-    var light = new THREE.Color(0x8fc1ee), dark = new THREE.Color(0x14497e), pair = new THREE.Color(0x14b8a6);
-    var geo = new THREE.BoxGeometry(W, 1, D);
-    geo.translate(0, 0.5, 0);
-    steps.forEach(function (step, i) {
-      var isPair = (step.label === 'L5A' || step.label === 'L5B');
-      var col = isPair ? pair : light.clone().lerp(dark, steps.length > 1 ? i / (steps.length - 1) : 0);
-      var mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial(
-        { color: col, roughness: 0.55, metalness: 0.05, emissive: 0x000000 }));
-      var x = (i - (steps.length - 1) / 2) * SPACING;
-      mesh.position.set(x, 0, 0);
-      mesh.scale.y = 0.001;
-      mesh.userData.stepCode = step.code;
-      group.add(mesh);
-      var spr = new THREE.Sprite(new THREE.SpriteMaterial(
-        { map: makeLabelTexture(step, false), transparent: true, opacity: 0 }));
-      spr.scale.set(2.5, 1.25, 1);
-      // 5B's label rides a little higher than 5A's: the pair share one step
-      // height, so the stagger keeps their two labels from sitting as one block.
-      var lift = (step.label === 'L5B') ? 0.45 : 0;
-      spr.position.set(x, (step.mid / maxMid) * TOP + 1.05 + lift, 0);
-      group.add(spr);
-      state.boxes.push({ mesh: mesh, spr: spr, step: step,
-                         target: (step.mid / maxMid) * TOP, delay: i * 0.13 });
-    });
-
-    // Clicking a bar selects its step: the bar lights up here at once, and
-    // the click is reported back to the app (the component value), which
-    // sets the same step the step boxes set — so the job description above
-    // the ladder switches too. A drag (the reader moving the pointer
-    // across the scene) is not a click: pointer travel under 6px counts.
-    var raycaster = new THREE.Raycaster();
-    var downX = null, downY = null;
-    renderer.domElement.addEventListener('pointerdown', function (ev) {
-      downX = ev.clientX; downY = ev.clientY;
-    });
-    renderer.domElement.addEventListener('click', function (ev) {
-      if (downX !== null && Math.hypot(ev.clientX - downX, ev.clientY - downY) > 6) return;
-      var rect = renderer.domElement.getBoundingClientRect();
-      var pointer = new THREE.Vector2(
-        ((ev.clientX - rect.left) / rect.width) * 2 - 1,
-        -((ev.clientY - rect.top) / rect.height) * 2 + 1);
-      raycaster.setFromCamera(pointer, camera);
-      var hits = raycaster.intersectObjects(state.boxes.map(function (b) { return b.mesh; }));
-      if (hits.length) {
-        var code = hits[0].object.userData.stepCode;
-        applySelection(code);
-        window.__ladderSendStep(code);
-      }
-    });
-
-    function onResize() {
-      var w = container.clientWidth;
-      if (!w) return;
-      if (state.mode === '2d') { draw2D(state.args); return; }
-      camera.aspect = w / HEIGHT;
-      camera.updateProjectionMatrix();
-      placeCamera();
-      renderer.setSize(w, HEIGHT);
-      if (state.reduced) renderer.render(scene, camera);
-    }
-    window.addEventListener('resize', onResize);
-
-    state.builtKey = JSON.stringify(steps.map(function (s) { return s.mid; })) + '|' + args.family;
-    applySelection(args.selected || steps[0].code);
-    hideLoading();
-
+  // ---- the animation: staggered grow-in, then a gentle bounded sway ----
+  var rafId = null, startStamp = null, lastStamp = null, growTime = 0;
+  function tick(stamp) {
+    if (!state.args) { rafId = null; return; }
+    if (startStamp === null) { startStamp = stamp; lastStamp = stamp; }
+    var dt = Math.min((stamp - lastStamp) / 1000, 0.05);
+    lastStamp = stamp;
+    growTime += dt;
+    var elapsed = (stamp - startStamp) / 1000;
+    state.angle = FRONT + Math.sin(elapsed * SWAY_SPEED) * SWAY_AMP;
+    state.grow = growTime;
+    drawFrame(state.angle, growTime);
+    rafId = requestAnimationFrame(tick);
+  }
+  function startAnimation() {
     if (state.reduced) {
-      setGrow(99);
-      group.rotation.y = FRONT_ANGLE;
-      renderer.render(scene, camera);
+      state.angle = FRONT; state.grow = 99;
+      if (drawFrame(FRONT, 99)) setHeight(FRAME_H);
       return;
     }
-    var startTime = performance.now();
-    var lastTime = startTime;
-    var growTime = 0;
-    function tick() {
-      if (state.renderer !== renderer) return; // a rebuild replaced this scene
-      var now = performance.now();
-      var elapsedSeconds = (now - startTime) / 1000;
-      // Clamp the frame delta so a backgrounded tab cannot make the rise-in jump.
-      var dt = Math.min((now - lastTime) / 1000, 0.05);
-      lastTime = now;
-      growTime += dt;
-      setGrow(growTime);
-      // The angle comes from wall-clock time, so throttling can slow the frame
-      // rate but never stall the sway; and the sway is bounded — it rocks
-      // around FRONT_ANGLE and never turns edge-on.
-      group.rotation.y = FRONT_ANGLE + Math.sin(elapsedSeconds * SWAY_SPEED) * SWAY_AMPLITUDE;
-      renderer.render(scene, camera);
-      requestAnimationFrame(tick);
+    if (rafId === null) {
+      startStamp = null; lastStamp = null; growTime = 0;
+      rafId = requestAnimationFrame(tick);
     }
-    tick();
   }
 
-  function onArgs(args) {
+  function onRender(args) {
     if (!args || !args.steps) return;
+    state.gotRender = true;
     hideWords();
     var prevSelected = state.selected;
     if (args.selected) state.selected = args.selected;
     if (!state.selected) state.selected = args.steps[0].code;
-    var key = JSON.stringify(args.steps.map(function (s) { return s.mid; })) + '|' + args.family;
-    if (state.mode === '2d') {
-      // already on the flat drawing: keep it, just re-draw (the family
-      // or the selection may have changed)
-      state.builtKey = key;
-      draw2D(args);
-      return;
-    }
-    if (key === state.builtKey && state.mode === '3d') {
-      if (args.selected && args.selected !== prevSelected) {
-        applySelection(args.selected);
-      }
-      return;
-    }
+    var key = JSON.stringify(args.steps.map(function (s) { return s.mid; })) + "|" + args.family;
+    var fresh = (key !== state.builtKey);
     state.builtKey = key;
-    // The 3D scene, if this device and network can run it; otherwise
-    // the same bars drawn flat. Either way the reader gets the ladder.
-    var canGL = false;
-    try {
-      canGL = !!window.WebGLRenderingContext && !!window.THREE;
-      if (canGL) {
-        var probe = document.createElement('canvas');
-        canGL = !!(probe.getContext('webgl') || probe.getContext('experimental-webgl'));
-      }
-    } catch (e) { canGL = false; }
-    if (!canGL) { draw2D(args); return; }
-    try {
-      build3D(args);
-    } catch (e) {
-      draw2D(args);
+    state.args = args;
+    if (fresh) {
+      // a new kind of job: the ladder grows in again
+      if (rafId !== null) { cancelAnimationFrame(rafId); rafId = null; }
+      startAnimation();
+    } else if (state.reduced) {
+      if (drawFrame(state.angle, 99)) setHeight(FRAME_H);
     }
+    // in the animated case the running loop picks the new args up on
+    // its next frame, including a selection changed by the step boxes
+    if (prevSelected !== state.selected && !state.reduced && rafId === null) startAnimation();
+    hideLoading();
+    setHeight(FRAME_H);
   }
 
-  window.__ladder.handler = onArgs;
-  if (window.__ladder.args) onArgs(window.__ladder.args);
+  // ---- clicks: a bar lights up here at once, and the click is
+  // reported as the component value {step, clicks} — the shape the
+  // app has always read. A drag is not a click: pointer travel under
+  // 6px counts.
+  var downX = null, downY = null;
+  var canvasEl = document.getElementById("ladder-canvas");
+  if (canvasEl) {
+    canvasEl.addEventListener("pointerdown", function (ev) {
+      downX = ev.clientX; downY = ev.clientY;
+    });
+    canvasEl.addEventListener("click", function (ev) {
+      if (downX !== null && Math.hypot(ev.clientX - downX, ev.clientY - downY) > 6) return;
+      var rect = canvasEl.getBoundingClientRect();
+      var px = ev.clientX - rect.left, py = ev.clientY - rect.top;
+      for (var i = state.hit.length - 1; i >= 0; i--) {
+        var entry = state.hit[i];
+        for (var j = 0; j < entry.polys.length; j++) {
+          if (pointInPoly(px, py, entry.polys[j])) {
+            state.selected = entry.code;
+            drawFrame(state.angle, state.grow);
+            state.clicks += 1;
+            post({ type: "streamlit:setComponentValue",
+                   value: { step: entry.code, clicks: state.clicks } });
+            return;
+          }
+        }
+      }
+    });
+  }
+  function pointInPoly(x, y, poly) {
+    var inside = false;
+    for (var i = 0, j = poly.length - 1; i < poly.length; j = i++) {
+      var xi = poly[i][0], yi = poly[i][1], xj = poly[j][0], yj = poly[j][1];
+      if (((yi > y) !== (yj > y)) &&
+          (x < (xj - xi) * (y - yi) / (yj - yi) + xi)) inside = !inside;
+    }
+    return inside;
+  }
+
+  window.addEventListener("resize", function () {
+    if (state.args) drawFrame(state.angle, state.grow);
+  });
+
+  // For the smoke test: the current hit polygons, in draw order.
+  Object.defineProperty(window, "__ladderHit", {
+    get: function () { return state.hit; }
+  });
 </script>
 </body>
 </html>
