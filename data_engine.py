@@ -203,22 +203,34 @@ def _design(df, cols, extra=None):
         for c in extra: X[c]=df[c].astype(float)
     return X
 
+def _med(s):
+    """Median of a possibly-empty series — 0.0 when there is nobody in it,
+    so a tiny uploaded file can never turn a metric into NaN."""
+    return float(s.median()) if len(s) else 0.0
+
+def _mean(s):
+    """Mean of a possibly-empty series — 0.0 when there is nobody in it."""
+    return float(s.mean()) if len(s) else 0.0
+
 def compute_metrics(df):
     m={}
     m["headcount"]=len(df); m["total_base"]=float(df.base_salary.sum())
     m["total_labor_cost"]=float(df.fully_loaded.sum()); m["pct_in_band"]=float(df.in_band.mean()*100)
     m["below_min_n"]=int(df.below_min.sum()); m["above_max_n"]=int(df.above_max.sum())
-    m["raw_gap_pct"]=float((1-df[df.gender=="Female"].base_salary.median()/df[df.gender=="Male"].base_salary.median())*100)
-    # Middle (median) base pay by gender — the exact numbers the raw gap above is built from
-    m["median_base_male"]=float(df[df.gender=="Male"].base_salary.median())
-    m["median_base_female"]=float(df[df.gender=="Female"].base_salary.median())
+    m["median_base_male"]=_med(df[df.gender=="Male"].base_salary)
+    m["median_base_female"]=_med(df[df.gender=="Female"].base_salary)
+    m["raw_gap_pct"]=float((1-m["median_base_female"]/m["median_base_male"])*100) if m["median_base_male"] and m["median_base_female"] else 0.0
     # Adjusted gap: OLS log pay, controls family/level/location/tenure/performance; gender audit-only here
     X=_design(df,["family","level_label","location"],extra=["tenure_years","performance"])
     X["is_female"]=(df.gender=="Female").astype(float).values
     X["is_nonbinary"]=(df.gender=="Non-binary").astype(float).values
     y=np.log(df.base_salary.values)
-    ols=LinearRegression().fit(X,y); m["adjusted_gap_pct"]=float(-ols.coef_[list(X.columns).index("is_female")]*100)
-    m["adjusted_gap_nb_pct"]=float(-ols.coef_[list(X.columns).index("is_nonbinary")]*100)
+    if len(df)>=2:
+        ols=LinearRegression().fit(X,y); m["adjusted_gap_pct"]=float(-ols.coef_[list(X.columns).index("is_female")]*100)
+        m["adjusted_gap_nb_pct"]=float(-ols.coef_[list(X.columns).index("is_nonbinary")]*100)
+    else:
+        # One person cannot show a gap — report none rather than fail.
+        m["adjusted_gap_pct"]=0.0; m["adjusted_gap_nb_pct"]=0.0
     # Oaxaca-style: raw minus adjusted = explained share
     m["explained_pct"]=float(m["raw_gap_pct"]-m["adjusted_gap_pct"])
     # Triage by family+level
@@ -245,15 +257,15 @@ def compute_metrics(df):
     m["cost_pct_payroll"]=float(m["cost_to_fix"]/m["total_base"]*100) if m["total_base"] else 0
     # Promotion gap: share at L6+ by gender, and odds ratio approx
     for gname,key in [("Female","promo_female"),("Male","promo_male")]:
-        s=df[df.gender==gname]; m[key]=float((s.level>=6).mean()*100)
+        s=df[df.gender==gname]; m[key]=float((s.level>=6).mean()*100) if len(s) else 0.0
     # Overtime gap (share of base, lower levels)
     low=df[df.level<=4]
-    m["overtime_pct_male"]=float((low[low.gender=="Male"].overtime/low[low.gender=="Male"].base_salary).mean()*100)
-    m["overtime_pct_female"]=float((low[low.gender=="Female"].overtime/low[low.gender=="Female"].base_salary).mean()*100)
+    m["overtime_pct_male"]=_mean(low[low.gender=="Male"].overtime/low[low.gender=="Male"].base_salary)*100 if (low.gender=="Male").any() else 0.0
+    m["overtime_pct_female"]=_mean(low[low.gender=="Female"].overtime/low[low.gender=="Female"].base_salary)*100 if (low.gender=="Female").any() else 0.0
     # Equity grant gap at senior levels
     sen=df[df.level>=6]
-    m["equity_median_male"]=float(sen[sen.gender=="Male"].equity_grant_value.median())
-    m["equity_median_female"]=float(sen[sen.gender=="Female"].equity_grant_value.median())
+    m["equity_median_male"]=_med(sen[sen.gender=="Male"].equity_grant_value)
+    m["equity_median_female"]=_med(sen[sen.gender=="Female"].equity_grant_value)
     m["equity_gap_pct"]=float((1-m["equity_median_female"]/m["equity_median_male"])*100) if m["equity_median_male"] else 0
     # Compression risk: tenure>=5 but compa < new-ish tenure<1 median in same family/level
     comp_df = compression_group(df)
@@ -263,7 +275,7 @@ def compute_metrics(df):
     # Level 6+ share of the fully loaded cost, and average loaded cost per
     # person below Level 6 — used by the Leader What-If freeze, so the
     # freeze touches only Level 6+ money, exactly as its label says.
-    m["l6plus_cost_share"]=float(df[df.level>=6].fully_loaded.sum()/df.fully_loaded.sum()) if len(df) else 0.0
+    m["l6plus_cost_share"]=float(df[df.level>=6].fully_loaded.sum()/df.fully_loaded.sum()) if len(df) and df.fully_loaded.sum() else 0.0
     m["avg_loaded_below6"]=float(df[df.level<6].fully_loaded.mean()) if (df.level<6).any() else 0.0
     m["avg_loaded_l6plus"]=float(df[df.level>=6].fully_loaded.mean()) if (df.level>=6).any() else 0.0
     # Stock pool burn, derived from the actual grant data: one year's worth
@@ -275,9 +287,16 @@ def compute_metrics(df):
     Xall=df[feats+num]; yv=df.base_salary.values
     pre=ColumnTransformer([("cat",OneHotEncoder(handle_unknown="ignore"),feats)],remainder="passthrough")
     pipe=Pipeline([("pre",pre),("model",Ridge(alpha=10.0))])
-    Xtr,Xte,ytr,yte=train_test_split(Xall,yv,test_size=0.2,random_state=SEED)
+    if len(df)>=10:
+        Xtr,Xte,ytr,yte=train_test_split(Xall,yv,test_size=0.2,random_state=SEED)
+    else:
+        # Too few people to hold any back: teach and test on everyone, so a
+        # tiny file still gets a working pay-guessing tool instead of a crash.
+        Xtr,Xte,ytr,yte=Xall,Xall,yv,yv
     pipe.fit(Xtr,ytr); pred=pipe.predict(Xte)
-    m["model_mae"]=float(mean_absolute_error(yte,pred)); m["model_r2"]=float(r2_score(yte,pred))
+    m["model_mae"]=float(mean_absolute_error(yte,pred))
+    _r2=float(r2_score(yte,pred)) if len(yte)>=2 else 0.0
+    m["model_r2"]=0.0 if np.isnan(_r2) else _r2
     # baseline: peer median by family+level
     med=df.groupby(["family","level_label"]).base_salary.median()
     base_pred=Xte.apply(lambda r: med.get((r.family,r.level_label), df.base_salary.median()),axis=1)
@@ -374,12 +393,16 @@ def compression_group(df):
 def gap_summary(df):
     """Just the two headline gaps (starting gap and leftover gap), worked out
     exactly the way compute_metrics does it. Used for the prior-cycle data."""
-    raw=float((1-df[df.gender=="Female"].base_salary.median()/df[df.gender=="Male"].base_salary.median())*100)
-    X=_design(df,["family","level_label","location"],extra=["tenure_years","performance"])
-    X["is_female"]=(df.gender=="Female").astype(float).values
-    y=np.log(df.base_salary.values)
-    ols=LinearRegression().fit(X,y)
-    adj=float(-ols.coef_[list(X.columns).index("is_female")]*100)
+    med_m=_med(df[df.gender=="Male"].base_salary); med_f=_med(df[df.gender=="Female"].base_salary)
+    raw=float((1-med_f/med_m)*100) if med_m and med_f else 0.0
+    if len(df)>=2:
+        X=_design(df,["family","level_label","location"],extra=["tenure_years","performance"])
+        X["is_female"]=(df.gender=="Female").astype(float).values
+        y=np.log(df.base_salary.values)
+        ols=LinearRegression().fit(X,y)
+        adj=float(-ols.coef_[list(X.columns).index("is_female")]*100)
+    else:
+        adj=0.0
     return {"raw_gap_pct":raw, "adjusted_gap_pct":adj, "headcount":int(len(df))}
 
 def generate_prior_employees():
@@ -403,13 +426,17 @@ def race_audit(df):
     for r in races:
         X[f"race::{r}"]=(df.race_ethnicity==r).astype(float).values
     y=np.log(df.base_salary.values)
-    ols=LinearRegression().fit(X,y); cols=list(X.columns)
-    white=df[df.race_ethnicity=="White"]; white_med=float(white.base_salary.median())
+    if len(df)>=2:
+        ols=LinearRegression().fit(X,y); cols=list(X.columns)
+    else:
+        ols=None; cols=list(X.columns)
+    white=df[df.race_ethnicity=="White"]
+    white_med=_med(white.base_salary) if len(white) else _med(df.base_salary)
     rows=[]
     for r in ["White"]+races:
-        g=df[df.race_ethnicity==r]; med=float(g.base_salary.median())
-        raw=(1-med/white_med)*100 if r!="White" else 0.0
-        leftover=float(-ols.coef_[cols.index(f"race::{r}")]*100) if r!="White" else 0.0
+        g=df[df.race_ethnicity==r]; med=_med(g.base_salary)
+        raw=(1-med/white_med)*100 if r!="White" and white_med else 0.0
+        leftover=float(-ols.coef_[cols.index(f"race::{r}")]*100) if r!="White" and ols is not None else 0.0
         rows.append(dict(group=r, n=int(len(g)), median_base=med,
                          raw_gap_pct=round(raw,1), leftover_gap_pct=round(leftover,1),
                          shown=bool(len(g)>=RACE_MIN_GROUP)))
@@ -468,7 +495,8 @@ def build_fix_list(df, M):
         rows.append(dict(name=r["name"], employee_id=eid, family=r.family, level=int(r.level),
                          current_pay=float(r.base_salary), target_pay=float(r.base_salary+amt),
                          raise_needed=round(amt,2)))
-    out=pd.DataFrame(rows)
+    out=pd.DataFrame(rows, columns=["name","employee_id","family","level",
+                                    "current_pay","target_pay","raise_needed"])
     if len(out): out=out.sort_values("raise_needed",ascending=False).reset_index(drop=True)
     return out
 
@@ -506,6 +534,14 @@ def race_audit_by_population(df):
              if r in set(df.race_ethnicity)]
     rows = []
     for view, sub in views:
+        if len(sub) < 2:
+            # Nobody (or one person) in this population: no check can run —
+            # every group is simply too small to show.
+            for r in ["White"] + races:
+                g = sub[sub.race_ethnicity == r]
+                rows.append(dict(view=view, group=r, n=int(len(g)),
+                                 leftover_gap_pct=0.0, shown=False))
+            continue
         X = _design(sub, ["family", "level_label", "location"],
                     extra=["tenure_years", "performance"])
         for r in races:
@@ -631,7 +667,7 @@ def prepare_staff_list(raw):
                       + ", ".join(missing)
                       + ". The staff list needs one row per person with these columns: "
                       + ", ".join(STAFF_LIST_REQUIRED)
-                      + " (the downloadable example file shows the shape). Nothing was loaded.")
+                      + " (the example file shows the shape). Nothing was loaded.")
     for c in ["bonus", "equity_grant_value", "overtime"]:
         if c not in d.columns:
             d[c] = 0.0
