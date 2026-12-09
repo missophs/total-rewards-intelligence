@@ -1696,7 +1696,7 @@ function(data, root, reduced, d3) {
 LADDER_ORDER = ["1", "2", "3", "4", "5A", "5B", "6", "7", "8"]
 LADDER_SCENE_H = 300
 
-def _ladder_step_payload(rows, step):
+def _ladder_step_payload(rows, step, no_stock=False):
     """One step's bar + full description, shaped exactly the way the
     Jobs page's description block used to render it from the same arch
     row: title and summary, the same-band note for the Level 5 pair,
@@ -1722,10 +1722,13 @@ def _ladder_step_payload(rows, step):
         "band_max": fmt(row.band_max),
         "bonus": (f"{row.bonus_target_pct}%" if row.bonus_target_pct
                   else "None — starts at Level 5"),
-        "stock": (f"{fmt(row.equity_guideline_low)} – {fmt(row.equity_guideline_high)}"
-                  if lvl >= 6 else "None — starts at Level 6"),
-        "stock_note": ("Stock awards are not guaranteed — some people at this level "
-                       "get one and some do not." if lvl >= 6 else ""),
+        "stock": ("No stock awards in this file." if no_stock else
+                  (f"{fmt(row.equity_guideline_low)} – {fmt(row.equity_guideline_high)}"
+                   if lvl >= 6 else "None — starts at Level 6")),
+        "stock_note": ("" if no_stock else
+                       ("Stock awards are not guaranteed — some people at this level "
+                        "get one and some do not." if lvl >= 6 else "")),
+        "no_stock": bool(no_stock),
         "bonus_stock_caption": bool((not row.bonus_target_pct) or lvl < 6),
         "work": row.responsibilities, "decisions": row.decisions_owned,
         "cost_mid": fmt(row.band_mid),
@@ -1873,7 +1876,9 @@ LADDER_HTML = r"""
         + stat('Typical stock / ownership award for this level:', s.stock, s.stock_note, !!s.stock_note)
         + '</div>';
       if (s.bonus_stock_caption) {
-        h += '<p class="ld-caption">Bonuses start at Level 5. Stock awards start at Level 6, and are not guaranteed.</p>';
+        h += '<p class="ld-caption">' + (s.no_stock
+          ? 'Bonuses start at Level 5.'
+          : 'Bonuses start at Level 5. Stock awards start at Level 6, and are not guaranteed.') + '</p>';
       }
       h += '<p class="ld-line"><b>The work:</b> ' + esc(s.work) + ' &nbsp;|&nbsp; <b>Decisions this person makes on their own:</b> ' + esc(s.decisions) + '</p>';
       h += '<div class="ld-h">What this job really costs the company</div>';
@@ -1950,6 +1955,26 @@ LADDER_HTML = r"""
     group.add(ground);
 
     var TOP = 4.0, SPACING = 1.55, FRONT = -0.30, SWAY_AMP = 0.05, SWAY_SPEED = 0.25;
+    // Label pills can never overlap, by construction. A label is a
+    // billboard: it always faces the camera at its full world width.
+    // The gap between neighbouring label centres, though, is
+    // foreshortened by the scene's total yaw — the group's FRONT
+    // angle, plus the sway's swing, plus the camera's own sideways
+    // offset in fitCamera (0.16 across against 0.89 forward). At the
+    // worst sway position that gap on screen is
+    //   SPACING * cos(|FRONT| + SWAY_AMP + atan(0.16 / 0.89))
+    //   = 1.55 * cos(0.528) ≈ 1.55 * 0.863 ≈ 1.34 world units.
+    // The pill's world width is 0.80 * SPACING = 1.24 — strictly
+    // under that worst-case gap — and the pill drawn inside the
+    // label texture is narrower still (492 of 512 canvas units,
+    // ≈ 1.19). So two neighbouring pills cannot touch at any sway
+    // position and at any frame width, and the level + full pay
+    // figure stay readable: the canvas, its fonts and its padding
+    // are unchanged, only the texture's on-screen size follows
+    // LABEL_W. (The Dec 9 fix before this set the pill to a flat
+    // 1.42 world units — wider than the foreshortened gap — and the
+    // pills still overlapped at their edges live.)
+    var LABEL_W = SPACING * 0.80, LABEL_H = LABEL_W / 2;
     var maxMid = Math.max.apply(null, DATA.steps.map(function (s) { return s.mid; }));
     var LIGHT = new THREE.Color(0x8fc1ee), DARK = new THREE.Color(0x14497e),
         TEAL = new THREE.Color(0x14b8a6);
@@ -1965,7 +1990,7 @@ LADDER_HTML = r"""
       else { ctx.fillStyle = 'rgba(255,255,255,0.94)'; ctx.strokeStyle = '#9db8d2'; }
       ctx.lineWidth = selected ? 10 : 6;
       ctx.beginPath();
-      if (ctx.roundRect) ctx.roundRect(14, 14, 484, 228, 34); else ctx.rect(14, 14, 484, 228);
+      if (ctx.roundRect) ctx.roundRect(10, 14, 492, 228, 34); else ctx.rect(10, 14, 492, 228);
       ctx.fill(); ctx.stroke();
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
       ctx.fillStyle = selected ? '#ffffff' : '#12395e';
@@ -1989,7 +2014,7 @@ LADDER_HTML = r"""
       var smat = new THREE.SpriteMaterial({ map: makeLabel(s, s.code === DATA.selected),
                                             transparent: true, depthTest: false });
       var spr = new THREE.Sprite(smat);
-      spr.scale.set(1.42, 0.71, 1);
+      spr.scale.set(LABEL_W, LABEL_H, 1);
       spr.renderOrder = 10;
       spr.userData.code = s.code;
       group.add(spr); meshes.push(spr);
@@ -2151,7 +2176,13 @@ def career_ladder_3d(fam, selected="3"):
     reader gets plain fallback words in the picture's place and the
     card still shows the selected step — never a black box."""
     rows = arch[arch.family == fam].set_index("step")
-    steps = [_ladder_step_payload(rows, s) for s in LADDER_ORDER]
+    # A file with no stock awards at all (every person's stock value
+    # is 0, or the column is absent) must not be described as if the
+    # company gives stock from Level 6: the cards' stock line and the
+    # caption follow the ACTIVE dataset, not the built-in policy.
+    _stock_col = df["equity_grant_value"] if "equity_grant_value" in df.columns else None
+    no_stock = _stock_col is None or not bool((_stock_col.fillna(0) != 0).any())
+    steps = [_ladder_step_payload(rows, s, no_stock) for s in LADDER_ORDER]
     payload = {"family": fam, "selected": selected, "steps": steps}
     st.session_state.setdefault("_viz_data", {})["careerLadder"] = payload
     card_h = _ladder_card_height(steps)
@@ -2643,11 +2674,11 @@ def _how_we_work_section():
     st.write("This is a general summary, not legal advice — ask a lawyer to check the current law for every place you employ people.")
     st.caption("Where the ideas came from (methods only, rebuilt in our own words, except for the projects marked MIT, which allow re-use): Comp Decoder, Comparator (MIT), Tanzil-Ali-Rizvi pay-equity-audit, jeremyboyd pay_equity, JoeAbad salary-benchmarking (MIT). Every number here comes from the staff list the app is running on.")
 def page_jobs():
-    hero("Every job has a level, an open pay range, and a written path to the next level — the same standard for everyone, and the pay bands live on this page only.",
-         [("Steps in every ladder:", "9"),
-          ("Kinds of job:", f"{len(FAMILIES)}"),
-          ("Bonuses start at:", "Level 5"),
-          ("Stock awards start at:", "Level 6")])
+    # No hero strip on this page (Melissa, second review): the stat
+    # cards that used to sit here ("Steps in every ladder: 9",
+    # "Kinds of job: 10", "Bonuses start at: Level 5", "Stock awards
+    # start at: Level 6") are removed — the page opens with the bands
+    # box and its explanation lines.
     bands_box()
     st.write("What you're doing here: looking at the pay bands and levels for each kind of job — what each step pays, what the work looks like, and what it takes to reach the next step.")
     st.write("Pick a kind of job and a step.")
