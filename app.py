@@ -1212,7 +1212,9 @@ function(evt, elements, chart) {
   if (!elements || !elements.length) return;
   var el = elements[0];
   var v = chart.data.datasets[el.datasetIndex].data[el.index];
-  chart.$pinText = chart.data.labels[el.index] + ': $' + Number(v).toLocaleString('en-US');
+  var lbl = chart.data.labels[el.index];
+  if (Array.isArray(lbl)) lbl = lbl.join(' ');
+  chart.$pinText = lbl + ': $' + Math.round(Number(v)).toLocaleString('en-US');
   chart.update();
 }
 """
@@ -1393,6 +1395,17 @@ function(data, root, reduced, d3) {
     .style('min-height', '60px')
     .text('Click a bar — that group\u2019s figures show here.');
   var chartW = Math.max(W - 264, 320);
+  // Text measuring: canvas where the browser offers it, a
+  // per-character estimate where it does not. Every layout decision
+  // below is made from measured widths, so nothing is placed by a
+  // guessed constant that the real labels can outgrow.
+  var mctx = null;
+  try { mctx = document.createElement('canvas').getContext('2d'); } catch (e) { mctx = null; }
+  function measure(t, font) {
+    if (mctx) { mctx.font = font; return mctx.measureText(t).width; }
+    return t.length * 7.0;
+  }
+  var FONT = '12.5px Arial, sans-serif';
   var ctl = left.append('div')
     .style('margin', '2px 0 6px 0').style('font-size', '13px').style('color', '#1f2a37');
   ctl.append('span').text('Flag line: ');
@@ -1402,69 +1415,107 @@ function(data, root, reduced, d3) {
     .style('vertical-align', 'middle').style('margin', '0 8px').style('width', '130px');
   var lineVal = ctl.append('span').style('font-weight', '700');
   var countTxt = ctl.append('span').style('margin-left', '14px');
-  var rowH = 32, top = 4;
+  // Each row is TWO lines: the group's name on its own line, the bar
+  // under it. A name is start-anchored at the left edge and measured
+  // before it is drawn, so a full family name always fits — row
+  // labels are never clipped at either edge, at any frame width.
+  var rowH = 46, top = 4;
   var H = rows.length * rowH + top + 8;
-  // The left margin is measured from the longest row label, so a full
-  // family name always fits — row labels are never clipped at the edge.
-  // Where canvas measuring is unavailable, a per-character estimate
-  // stands in for it.
-  var mctx = null;
-  try { mctx = document.createElement('canvas').getContext('2d'); } catch (e) { mctx = null; }
-  if (mctx) { mctx.font = '12.5px Arial, sans-serif'; }
-  var labelW = 210;
+  // The value labels sit beside their bar's end, so the plot stops
+  // short of the right edge by the widest value label (measured, not
+  // guessed) plus a margin — and the reserve is capped so the plot
+  // itself always keeps more than half the chart.
+  var valW = 0;
   rows.forEach(function(r){
-    var w = mctx ? mctx.measureText(r.label).width : r.label.length * 7.3;
-    labelW = Math.max(labelW, Math.ceil(w) + 26);
+    valW = Math.max(valW, measure(r.gap.toFixed(1) + '% \u2014 ' + r.action, FONT));
   });
-  labelW = Math.min(labelW, Math.round(chartW * 0.58));
+  var plotR = chartW - Math.min(valW + 18, Math.round(chartW * 0.48));
   var svg = left.append('svg')
     .attr('width', chartW).attr('height', H)
     .attr('role', 'img').attr('aria-label', data.aria);
   var readout = panel;
   var maxGap = d3.max(rows, function(r){ return r.gap; }) || 1;
   var minGap = Math.min(0, d3.min(rows, function(r){ return r.gap; }) || 0);
-  var x = d3.scaleLinear().domain([minGap < 0 ? minGap * 1.3 : 0, Math.max(maxGap * 1.05, 1)]).range([labelW, chartW - 205]);
+  var x = d3.scaleLinear().domain([minGap < 0 ? minGap * 1.2 : 0, Math.max(maxGap * 1.05, 1)]).range([0, plotR]);
   svg.append('line')
     .attr('x1', x(0)).attr('x2', x(0)).attr('y1', 0).attr('y2', H)
     .attr('stroke', '#9db2c6').attr('stroke-width', 1);
-  var barEls = [], labEls = [];
+  var barEls = [], labEls = [], hitRows = [];
   function detail(r) {
     return r.label + ': gap ' + r.gap.toFixed(1) + '% \u2014 labeled \u2018' + r.action +
       '\u2019 \u2014 ' + r.people + ' people in the group.';
   }
   rows.forEach(function(r, i) {
     var gy = top + i * rowH;
+    // The group's name, on its own line. If a name is somehow wider
+    // than the whole chart, its type shrinks to fit — it still never
+    // clips.
+    var labPx = 12.5;
+    var lw = measure(r.label, FONT);
+    if (lw > chartW - 4) labPx = Math.max(10, Math.floor(125 * (chartW - 4) / lw) / 10);
     svg.append('text')
-      .attr('x', labelW - 10).attr('y', gy + rowH / 2 + 4)
-      .attr('text-anchor', 'end')
-      .style('font-size', '12.5px').style('fill', '#1f2a37')
+      .attr('x', 0).attr('y', gy + 13)
+      .style('font-size', labPx + 'px').style('fill', '#1f2a37')
+      .style('pointer-events', 'none')
       .text(r.label);
+    var barY = gy + 20;
     var bar = svg.append('rect')
-      .attr('x', Math.min(x(0), x(r.gap))).attr('y', gy + 6)
-      .attr('height', rowH - 12)
-      .attr('fill', r.color).attr('stroke', '#33475e').attr('stroke-width', 0.5)
-      .attr('tabindex', 0).attr('role', 'button')
-      .attr('aria-label', detail(r) + ' Press Enter to see the detail beside the chart.')
-      .style('cursor', 'pointer');
+      .attr('x', Math.min(x(0), x(r.gap))).attr('y', barY)
+      .attr('height', 18)
+      .attr('fill', r.color).attr('stroke', '#33475e').attr('stroke-width', 0.5);
     bar.append('title').text(detail(r));
-    bar.on('click', function(){ readout.text(detail(r)); })
-      .on('keydown', function(event){
-        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); readout.text(detail(r)); }
-      })
-      .on('mouseover', function(){ bar.attr('stroke-width', 2); })
-      .on('mouseout', function(){ bar.attr('stroke-width', 0.5); });
     if (reduced) { bar.attr('width', Math.max(Math.abs(x(r.gap) - x(0)), 1)); }
     else {
       bar.attr('x', x(0)).attr('width', 1).transition().duration(550).ease(d3.easeCubicOut)
         .attr('x', Math.min(x(0), x(r.gap)))
         .attr('width', Math.max(Math.abs(x(r.gap) - x(0)), 1));
     }
+    // The value label: gap + word, beside the bar's end. For a
+    // negative gap it sits left of the bar's start when that fits,
+    // and right of the zero line when it does not — it never runs
+    // off either edge.
+    var vtext = r.gap.toFixed(1) + '% \u2014 ' + r.action;
+    var vw = measure(vtext, FONT);
     var lab = svg.append('text')
-      .attr('x', (r.gap < 0 ? x(0) : x(r.gap)) + 8).attr('y', gy + rowH / 2 + 4)
-      .style('font-size', '12.5px').style('fill', '#1f2a37');
+      .attr('y', barY + 13)
+      .style('font-size', '12.5px').style('fill', '#1f2a37')
+      .style('pointer-events', 'none');
     lab.append('tspan').style('font-weight', '700').text(r.gap.toFixed(1) + '%');
     lab.append('tspan').text(' \u2014 ' + r.action);
+    if (r.gap >= 0) {
+      var vx = x(r.gap) + 8;
+      if (vx + vw > chartW - 2) lab.attr('x', chartW - 2).attr('text-anchor', 'end');
+      else lab.attr('x', vx);
+    } else {
+      var lx = x(r.gap) - 8;
+      if (lx - vw >= 0) lab.attr('x', lx).attr('text-anchor', 'end');
+      else lab.attr('x', Math.max(Math.min(x(0) + 8, chartW - 2 - vw), 0));
+    }
     barEls.push(bar); labEls.push(lab);
+    hitRows.push({ r: r, gy: gy, bar: bar });
+  });
+  // The click target is a transparent hit rect over the WHOLE row —
+  // name, bar and value label — painted last, on top of everything.
+  // A mouse click anywhere on the row lands on it and updates the
+  // panel, exactly as keyboard Enter on the same rect does; the text
+  // elements carry pointer-events:none as a second guarantee, so no
+  // label can ever swallow a click meant for the bar.
+  var hitG = svg.append('g');
+  hitRows.forEach(function(h) {
+    var hit = hitG.append('rect')
+      .attr('class', 'hit')
+      .attr('x', 0).attr('y', h.gy).attr('width', chartW).attr('height', rowH)
+      .attr('fill', '#ffffff').attr('opacity', 0).style('pointer-events', 'all')
+      .attr('tabindex', 0).attr('role', 'button')
+      .attr('aria-label', detail(h.r) + ' Press Enter to see the detail beside the chart.')
+      .style('cursor', 'pointer');
+    hit.append('title').text(detail(h.r));
+    hit.on('click', function(){ readout.text(detail(h.r)); })
+      .on('keydown', function(event){
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); readout.text(detail(h.r)); }
+      })
+      .on('mouseover', function(){ h.bar.attr('stroke-width', 2); })
+      .on('mouseout', function(){ h.bar.attr('stroke-width', 0.5); });
   });
   function applyLine() {
     var line = +slider.property('value');
@@ -1490,6 +1541,7 @@ function(data, root, reduced, d3) {
   slider.on('input', applyLine);
   applyLine();
 }
+
 """
 
 # The combined race chart (Fair Pay): one chart, three views — All staff /
@@ -1499,7 +1551,25 @@ RACE_COMBINED_JS = r"""
 function(data, root, reduced, d3) {
   var views = data.views, order = data.order;
   var W = root.clientWidth || 960, H = 300;
-  var labelW = 150, rightPad = 215;
+  // Text measuring: canvas where the browser offers it, a
+  // per-character estimate where it does not.
+  var mctx = null;
+  try { mctx = document.createElement('canvas').getContext('2d'); } catch (e) { mctx = null; }
+  function measure(t, font) {
+    if (mctx) { mctx.font = font; return mctx.measureText(t).width; }
+    return t.length * 7.0;
+  }
+  var FONT = '12.5px Arial, sans-serif';
+  // The label column is measured from the longest group name, so a
+  // name always fits whole; the right reserve only has to hold the
+  // short value labels ('0.1%', '-0.3%'), so the plot keeps the rest
+  // of the width — with a wide reserve and values this small, the
+  // bars used to shrink to hair-thin slivers in a 71px plot.
+  var labelW = 120;
+  data.views[order[0]].forEach(function(r){
+    labelW = Math.max(labelW, Math.ceil(measure(r.group, FONT)) + 22);
+  });
+  var rightPad = Math.max(56, Math.ceil(measure('0.0%', FONT)) + 22);
   // Layout: the chart on the left, the click answer in a panel BESIDE
   // it on the right — never in a line below the chart.
   var layout = d3.select(root).append('div')
@@ -1536,19 +1606,48 @@ function(data, root, reduced, d3) {
   var rowH = (H - 44) / groups.length;
   var maxAbs = 0;
   order.forEach(function(v){ views[v].forEach(function(r){ if (r.shown) maxAbs = Math.max(maxAbs, Math.abs(r.gap)); }); });
-  maxAbs = Math.max(maxAbs * 1.2, 1);
+  maxAbs = Math.max(maxAbs * 1.25, 1.0);
   var x = d3.scaleLinear().domain([-maxAbs, maxAbs]).range([labelW, chartW - rightPad]);
   var zeroX = x(0);
   groups.forEach(function(g, i) {
     svg.append('text').attr('x', labelW - 10).attr('y', 24 + i * rowH + rowH / 2 + 4)
-      .attr('text-anchor', 'end').style('font-size', '12.5px').style('fill', '#1f2a37').text(g);
+      .attr('text-anchor', 'end').style('font-size', '12.5px').style('fill', '#1f2a37')
+      .style('pointer-events', 'none').text(g);
   });
   svg.append('line').attr('x1', zeroX).attr('x2', zeroX).attr('y1', 14).attr('y2', H - 18)
-    .attr('stroke', '#33475e').attr('stroke-width', 1);
+    .attr('stroke', '#33475e').attr('stroke-width', 1.5);
   svg.append('text').attr('x', zeroX).attr('y', H - 3).attr('text-anchor', 'middle')
     .style('font-size', '11.5px').style('fill', '#33475e')
     .text('0% = the same as White staff in this view');
   var barsG = svg.append('g');
+  // The click target is a transparent hit rect over each group's
+  // whole row, painted on top of bars and labels: a mouse click
+  // anywhere on the row lands on it and updates the panel, exactly
+  // as keyboard Enter on the same rect does. (The bars themselves
+  // can be a few pixels wide — White's bar is 1px at the zero line —
+  // so no bar is ever its own click target.)
+  var hitG = svg.append('g');
+  var hitByGroup = {};
+  function rowOf(g) {
+    var found = null;
+    views[currentView].forEach(function(r){ if (r.group === g) found = r; });
+    return found;
+  }
+  groups.forEach(function(g, i) {
+    var hit = hitG.append('rect').attr('class', 'hit')
+      .attr('x', 0).attr('y', 24 + i * rowH + 1)
+      .attr('width', chartW).attr('height', rowH - 2)
+      .attr('fill', '#ffffff').attr('opacity', 0).style('pointer-events', 'all')
+      .attr('tabindex', 0).attr('role', 'button')
+      .attr('aria-label', g + ' \u2014 press Enter to see this group\u2019s figures for the view on screen, beside the chart.')
+      .style('cursor', 'pointer');
+    hit.append('title');
+    hit.on('click', function(){ var r = rowOf(g); if (r) readout.text(detailFor(r)); })
+      .on('keydown', function(event){
+        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); var r = rowOf(g); if (r) readout.text(detailFor(r)); }
+      });
+    hitByGroup[g] = hit;
+  });
   function draw(view) {
     currentView = view;
     var rows = views[view];
@@ -1557,13 +1656,7 @@ function(data, root, reduced, d3) {
       .attr('stroke', '#33475e').attr('stroke-width', 0.5)
       .attr('y', function(r){ return 24 + groups.indexOf(r.group) * rowH + 5; })
       .attr('height', rowH - 10)
-      .attr('x', zeroX).attr('width', 0)
-      .attr('tabindex', 0).attr('role', 'button')
-      .style('cursor', 'pointer')
-      .on('click', function(event, r){ readout.text(detailFor(r)); })
-      .on('keydown', function(event, r){
-        if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); readout.text(detailFor(r)); }
-      });
+      .attr('x', zeroX).attr('width', 0);
     entered.append('title');
     var allB = barsG.selectAll('rect.rbar');
     // Every bar sits in its own group's row — the row is looked up by
@@ -1577,26 +1670,47 @@ function(data, root, reduced, d3) {
         '% against White staff in this view (' + r.n + ' people).';
     });
     allB.attr('fill', function(r){ return r.shown ? (r.gap >= 0 ? '#b1611a' : '#2563eb') : 'url(#toofew)'; });
+    groups.forEach(function(g){
+      var r = rowOf(g);
+      if (r && hitByGroup[g]) hitByGroup[g].select('title').text(detailFor(r));
+    });
     var tB = reduced ? allB : allB.transition().duration(600).ease(d3.easeCubicOut);
     tB.attr('x', function(r){ if (!r.shown) return zeroX; return r.gap >= 0 ? zeroX : x(r.gap); })
       .attr('width', function(r){ if (!r.shown) return 26; return Math.max(Math.abs(x(r.gap) - zeroX), 1); });
     var labs = barsG.selectAll('text.rlab').data(rows, function(r){ return r.group; });
-    labs.enter().append('text').attr('class', 'rlab').style('font-size', '12.5px');
+    labs.enter().append('text').attr('class', 'rlab').style('font-size', '12.5px')
+      .style('pointer-events', 'none');
     var allL = barsG.selectAll('text.rlab');
+    function labText(r) {
+      if (!r.shown) return 'too few people to judge (' + r.n + ' people)';
+      if (r.group === 'White') return '0.0%';
+      return r.gap.toFixed(1) + '%';
+    }
+    // A negative bar's label sits left of its bar only when the whole
+    // label clears the group-name column; otherwise it sits right of
+    // the zero line, next to where its bar ends. A too-few label
+    // starts right of its hatch mark and is pulled back inside the
+    // frame when it would run off the right edge. So a value label
+    // never sits on top of a group name, at any frame width.
+    function labLeft(r) {
+      return r.gap < 0 && r.shown && (x(r.gap) - 8 - measure(labText(r), FONT) >= labelW + 2);
+    }
     var tL = reduced ? allL : allL.transition().duration(600).ease(d3.easeCubicOut);
     tL.attr('x', function(r){
-        if (!r.shown) return zeroX + 34;
-        return r.gap >= 0 ? x(r.gap) + 8 : x(r.gap) - 8;
+        if (!r.shown) {
+          var sx = zeroX + 34;
+          var w = measure(labText(r), FONT);
+          if (sx + w > chartW - 4) sx = Math.max(chartW - 4 - w, labelW + 4);
+          return sx;
+        }
+        if (r.gap >= 0) return x(r.gap) + 8;
+        return labLeft(r) ? x(r.gap) - 8 : zeroX + 8;
       })
       .attr('y', function(r){ return 24 + groups.indexOf(r.group) * rowH + rowH / 2 + 4; })
-      .attr('text-anchor', function(r){ return (!r.shown || r.gap >= 0) ? 'start' : 'end'; })
+      .attr('text-anchor', function(r){ return (!r.shown || r.gap >= 0 || !labLeft(r)) ? 'start' : 'end'; })
       .style('fill', function(r){ return r.shown ? '#1f2a37' : '#5b6b7c'; })
       .style('font-style', function(r){ return r.shown ? 'normal' : 'italic'; })
-      .text(function(r){
-        if (!r.shown) return 'too few people to judge (' + r.n + ' people)';
-        if (r.group === 'White') return '0.0% \u2014 the comparison group';
-        return r.gap.toFixed(1) + '%';
-      });
+      .text(labText);
     btnRow.selectAll('button')
       .style('background', function(d){ return d === view ? '#14497e' : '#eef4fb'; })
       .style('color', function(d){ return d === view ? '#ffffff' : '#14497e'; });
@@ -2537,7 +2651,7 @@ def _your_numbers_panel():
                  "the label the check's rule gives it: fix the pay, write down the reason, or explained. Clicking a bar shows that group's detail.")
         d3_component("yourFlagBars", {"rows": _rows, "aria": _aria, "counts": _counts, "panel": "side",
                                       "total": int(len(_cells))}, FLAG_BARS_JS,
-                     height=len(_rows) * 32 + 84, aria_label=_aria)
+                     height=len(_rows) * 46 + 84, aria_label=_aria)
     else:
         st.write("No group in your file is flagged at a pay gap of 5% or bigger.")
     _what_changed_block()
@@ -2947,7 +3061,7 @@ def page_fairpay():
     st.caption("Click a bar to see the group's figures beside the chart.")
     d3_component("genderFlagBars", {"rows": _flag_rows, "aria": _flag_aria, "panel": "side",
                                     "counts": _flag_counts, "total": int(len(_flag_cells))}, FLAG_BARS_JS,
-                 height=len(_flag_rows) * 32 + 84, aria_label=_flag_aria)
+                 height=len(_flag_rows) * 46 + 84, aria_label=_flag_aria)
     st.caption("The table above lists the groups flagged at 5% or bigger. The picture shows every group the check measured — the ones under the 5% line are in it too, greyed out at that line.")
     st.write(f"**Cost to fix the problem: {fmt(M['cost_to_fix'])}**")
     st.write("The budget for fixing pay sits on the Money View page, with Finance.")
@@ -3037,7 +3151,7 @@ def page_fairpay():
         st.caption("Click a bar to see the group's figures beside the chart.")
         d3_component("raceFlagBars", {"rows": _race_flag_rows, "aria": _race_flag_aria, "panel": "side",
                                       "counts": _race_flag_counts, "total": int(len(_race_cells))}, FLAG_BARS_JS,
-                     height=len(_race_flag_rows) * 32 + 84, aria_label=_race_flag_aria)
+                     height=len(_race_flag_rows) * 46 + 84, aria_label=_race_flag_aria)
     elif not len(race_flag_cells()):
         st.write("**Groups that need a look:** no groups in this file are big enough to check — a group needs at least 8 people in the group and 8 White staff in the same kind of job and level before the check can read it.")
     else:
@@ -3079,11 +3193,14 @@ def _log_session_check(kind, inputs, row):
     return True
 
 def page_offer():
-    hero("Check any offer against its pay range and the people already doing the job — before it goes out, not after.",
-         [("Job families (kinds of job):", f"{len(FAMILIES)}"),
-          ("Levels:", "1\u20138"),
-          ("Locations:", f"{len(LOCATIONS)}"),
-          ("Offers checked so far:", f"{len(st.session_state.get('offer_checks', []))}")])
+    # The hero is filled at the END of this page's run (see the bottom
+    # of page_offer), once this run's own check has been logged: its
+    # 'Offers checked so far' counts the offer checks in the working
+    # record, so the card and the record can never disagree — on the
+    # first visit the hero used to read 0 while the record below
+    # already said 1, because the hero rendered before the default
+    # check was logged and counted promotion checks too.
+    _hero_ph = st.empty()
     st.caption("The whole pay package means everything together: base salary, yearly bonus, stock / ownership awards, and benefits such as health cover and retirement saving.")
     st.write("Two ways of putting the same offer together — side by side, so the whole package can be compared year by year.")
     def offer(prefix, base_default):
@@ -3120,7 +3237,10 @@ def page_offer():
     _pc=st.columns(1); stat_card(_pc[0], "Best guess at fair pay:", fmt(pred), f"(Fair pay means what someone in the same job, at the same level, in the same location, with the same experience and results should earn.) The likely range around it is {fmt(lo)} – {fmt(hi)} (about 80 out of 100 people in jobs like this are paid inside a range like this).")
     if st.session_state.get("pf_title") not in (None, "No title picked — set the job below"):
         _tmn, _tmid, _tmx = band_for(pf, pl, ploc)
-        st.write(f"**Pay range for this title in {ploc}: {fmt(_tmn)}–{fmt(_tmx)} (middle {fmt(_tmid)}).**")
+        st.markdown(
+            f'<div style="font-size:16px; font-weight:700; color:#1f2a37; margin:2px 0 10px 0;">'
+            f'Pay range for this title in {ploc}: {fmt(_tmn)}–{fmt(_tmx)} (middle {fmt(_tmid)}).</div>',
+            unsafe_allow_html=True)
     st.caption("The range is set so that about 80 out of 100 people in jobs like this are paid inside it. One exact number would pretend we know more than we do.")
     st.markdown("#### Offer Checker — this system checks a planned offer before it goes out")
     st.caption("The system checks a planned offer against the range and against the people already doing the job in seconds — and notes the check in the working record at the bottom of this page, so nothing has to be typed up afterwards.")
@@ -3240,6 +3360,13 @@ def page_offer():
         _rec_show = pd.DataFrame([{k: v for k, v in r.items() if k not in ("_key", "_kind")} for r in _checks])
         st.dataframe(_rec_show, use_container_width=True, hide_index=True)
         st.write(f"{len(_checks)} check(s) recorded this session. Each one still needs a person to approve it in writing before it goes out — the record shows the label the check gave, not what was decided.")
+    _offer_n = sum(1 for r in st.session_state.get("offer_checks", []) if r.get("_kind") == "offer")
+    with _hero_ph.container():
+        hero("Check any offer against its pay range and the people already doing the job — before it goes out, not after.",
+             [("Job families (kinds of job):", f"{len(FAMILIES)}"),
+              ("Levels:", "1\u20138"),
+              ("Locations:", f"{len(LOCATIONS)}"),
+              ("Offers checked so far:", f"{_offer_n}")])
     nav_buttons("4. Check a Job Offer")
 
 def page_compare():
@@ -3362,7 +3489,7 @@ def page_merit():
     _split_config = {
         "type": "bar",
         "data": {
-            "labels": ["People below the low end of their range", "Fair-pay fixes", "Raises for strong work"],
+            "labels": [["People below the low end", "of their range"], "Fair-pay fixes", "Raises for strong work"],
             "datasets": [{
                 "label": "Money spent",
                 "data": [float(used1), float(used2), float(left)],
@@ -3386,8 +3513,8 @@ def page_merit():
     }
     st.caption("Click on each bar to find the exact amount — it shows on the bar.")
     chartjs_chart("meritSplitChart", _split_config, height=210, js_replacements={
-        "__SPLIT_TOOLTIP__": "function(context) { return context.label + ' get $' + Number(context.parsed.x).toLocaleString('en-US') + ' from this budget.'; }",
-        "__MONEY_TICK__": "function(value) { return '$' + Number(value).toLocaleString('en-US'); }",
+        "__SPLIT_TOOLTIP__": "function(context) { var l = context.label; if (Array.isArray(l)) l = l.join(' '); return l + ' get $' + Math.round(Number(context.parsed.x)).toLocaleString('en-US') + ' from this budget.'; }",
+        "__MONEY_TICK__": "function(value) { return '$' + Math.round(Number(value)).toLocaleString('en-US'); }",
         "__PIN_CLICK__": PIN_CLICK_MONEY_JS,
         "__PIN_PLUGIN__": PIN_PLUGIN_JS,
     }, aria_label="Bar chart of how the raise budget is split three ways: people below the low end of their range, fair-pay fixes, and raises for strong work. The words above the chart carry the same figures.")
@@ -3454,10 +3581,10 @@ def page_merit():
         st.markdown("#### The fix money by kind of job, in one picture")
         chartjs_chart("familyMoneyChart", _family_config, height=330, js_replacements={
             "__FAMILY_TOOLTIP__": """function(context) {
-              return context.label + ' gets $' + Number(context.parsed.x).toLocaleString('en-US') +
+              return context.label + ' gets $' + Math.round(Number(context.parsed.x)).toLocaleString('en-US') +
                 ' of planned fix money from this budget.';
             }""",
-            "__MONEY_TICK__": "function(value) { return '$' + Number(value).toLocaleString('en-US'); }",
+            "__MONEY_TICK__": "function(value) { return '$' + Math.round(Number(value)).toLocaleString('en-US'); }",
         }, aria_label="Bar chart of the fix money by kind of job. The table above the chart has the same figures.")
         st.caption("Click on each bar to find the exact amount — it shows on the bar.")
         st.caption("The table above has the same money by kind of job; this picture only makes the split easier to compare.")
@@ -3587,10 +3714,17 @@ def page_leader():
     st.caption("The system re-costs the whole company — every person, every piece — the moment a slider moves. A costing like this by hand takes days and is out of date before it is finished.")
     st.markdown("#### How the cost moves — today's cost to this scenario, piece by piece")
     _bridge_labels = ["Today's total people cost","Pay raises","Net new people","Keeping up with market pay rises","Fixing the fair-pay problems","New total people cost"]
+    # The chart's own labels are the same names over two lines: at
+    # one line each they overlapped each other and the last ran off
+    # the right edge of the frame. The table under the chart keeps
+    # the full one-line names.
+    _bridge_chart_labels = [["Today's total", "people cost"], "Pay raises", ["Net new", "people"],
+                            ["Keeping up with", "market pay rises"], ["Fixing the", "fair-pay problems"],
+                            ["New total", "people cost"]]
     _bridge_values = [float(M["total_labor_cost"]), float(sc["raises"]), float(sc["hires"]), float(sc["drift"]), float(sc["fix"]), float(new_cost)]
     _bridge_config = {
         "type": "bar",
-        "data": {"labels": _bridge_labels,
+        "data": {"labels": _bridge_chart_labels,
                  "datasets": [{"label": "Money",
                                "data": _bridge_values,
                                "backgroundColor": ["#14497e", "#2563eb", "#3f83c8", "#6b95c3", "#b1611a", "#14497e"],
@@ -3604,8 +3738,8 @@ def page_leader():
     }
     st.caption("Click on each bar to find the exact amount — it shows on the chart.")
     chartjs_chart("costBridgeChart", _bridge_config, height=300, js_replacements={
-        "__BRIDGE_TOOLTIP__": "function(context) { return context.label + ': $' + Number(context.parsed.y).toLocaleString('en-US'); }",
-        "__MONEY_TICK__": "function(value) { return '$' + Number(value).toLocaleString('en-US'); }",
+        "__BRIDGE_TOOLTIP__": "function(context) { var l = context.label; if (Array.isArray(l)) l = l.join(' '); return l + ': $' + Math.round(Number(context.parsed.y)).toLocaleString('en-US'); }",
+        "__MONEY_TICK__": "function(value) { return '$' + Math.round(Number(value)).toLocaleString('en-US'); }",
         "__PIN_CLICK__": PIN_CLICK_MONEY_JS,
         "__PIN_PLUGIN__": PIN_PLUGIN_JS,
     }, aria_label="Bar chart of how the cost moves from today's total people cost to this scenario's new total, piece by piece: pay raises, net new people, keeping up with market pay rises, and fixing the fair-pay problems. The table under the chart has the same figures.")
@@ -3702,7 +3836,7 @@ def page_money():
     }
     chartjs_chart("budgetCompareChart", _cmp_config, height=300, js_replacements={
         "__CMP_TOOLTIP__": "function(context) { return context.dataset.label + ': $' + Number(context.parsed.y).toLocaleString('en-US'); }",
-        "__MONEY_TICK__": "function(value) { return '$' + Number(value).toLocaleString('en-US'); }",
+        "__MONEY_TICK__": "function(value) { return '$' + Math.round(Number(value)).toLocaleString('en-US'); }",
     }, aria_label="Grouped bar chart comparing two raise budgets: money in the pot, fix funded, and left for raises for strong work, for each budget. The words under the chart carry the same figures.")
     st.caption("Click on each bar to find the exact amount — it shows on the bar.")
     st.write(f"**Budget A ({_ba:g}%):** pot {fmt(_pic_a['pool'])}, fix funded {fmt(_pic_a['fix_funded'])}, left for raises {fmt(_pic_a['left'])} \u2014 the leftover gap after this budget is about {_pic_a['gap_after']:.1f}%. **Budget B ({_bb:g}%):** pot {fmt(_pic_b['pool'])}, fix funded {fmt(_pic_b['fix_funded'])}, left for raises {fmt(_pic_b['left'])} \u2014 the leftover gap after this budget is about {_pic_b['gap_after']:.1f}%.")
