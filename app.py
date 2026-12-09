@@ -88,20 +88,31 @@ st.markdown("""
   .hero-brief{ font-size:1.0rem; font-weight:400; }
   .hero-brief p{ margin:0 0 5px 0; line-height:1.45; color:#ffffff; }
   .hero-brief .hero-conf{ font-size:0.85rem; opacity:0.85; font-style:italic; margin-bottom:0; }
-  /* THE ONE CHATBOT: a big, fixed 'Ask Chat' button pinned to the bottom
-     right of the screen on every page — impossible to miss, always in the
-     same place however far the reader scrolls. Tapping it opens the one
+  /* THE ONE CHATBOT: a compact floating-action-button pill pinned to
+     the bottom right of the screen on every page — always in the same
+     place however far the reader scrolls. Tapping it opens the one
      shared chat panel just above the button; the same button (then
      labelled 'Close') closes it. The keyed containers are Streamlit's own
      st-key- classes, so the fixed positioning is part of the app's one
-     global style block. */
+     global style block. EVERY size-bearing property is pinned in px with
+     !important — font-size on the button AND on the words inside it,
+     padding, line-height, width, height and min-height — because the
+     framework's own button styles otherwise re-inflate the pill: an
+     earlier pass that only set rem font-size/padding on the button
+     itself left the live button ~620x110px with ~36px text. */
   .st-key-askchat_btn_wrap{
-    position:fixed; right:22px; bottom:22px; z-index:1000001; width:auto;
+    position:fixed; right:22px; bottom:22px; z-index:1000001; width:fit-content;
+  }
+  .st-key-askchat_btn_wrap [data-testid="stButton"]{
+    width:fit-content !important;
   }
   .st-key-askchat_btn_wrap [data-testid="stButton"] button{
     border-radius:999px; background:var(--nb-blue); color:#ffffff;
-    border:2px solid var(--nb-navy); font-size:1.16rem; font-weight:700;
-    padding:0.84rem 2.16rem; box-shadow:0 6px 18px rgba(20,73,126,0.42);
+    border:2px solid var(--nb-navy); font-weight:700;
+    font-size:17px !important; line-height:1.3 !important;
+    padding:10px 18px !important; width:fit-content !important;
+    height:auto !important; min-height:0 !important;
+    box-shadow:0 6px 18px rgba(20,73,126,0.42);
     transition:background-color 150ms ease, border-color 150ms ease, transform 150ms ease;
   }
   /* A small chat-bubble glyph before the words, drawn as an inline SVG
@@ -119,7 +130,8 @@ st.markdown("""
     }
   }
   .st-key-askchat_btn_wrap [data-testid="stButton"] button p{
-    font-size:1.16rem; font-weight:700; color:#ffffff;
+    font-size:17px !important; font-weight:700; color:#ffffff;
+    line-height:1.3 !important; margin:0 !important; white-space:nowrap;
   }
   /* No icon toolbars on tables and no anchor-link icons on headings:
      the small hover icons Streamlit adds next to dataframes and
@@ -138,7 +150,7 @@ st.markdown("""
      Ask Chat button below it) instead of the panel popping in and out
      of existence. Exit runs the same way entrance did. */
   .st-key-askchat_panel_wrap{
-    position:fixed; right:22px; bottom:92px; z-index:1000000;
+    position:fixed; right:22px; bottom:80px; z-index:1000000;
     width:min(440px, 94vw); max-height:72vh; overflow-y:auto;
     background:#ffffff; border:1px solid var(--nb-line);
     border-left:6px solid var(--nb-blue); border-radius:12px;
@@ -308,6 +320,7 @@ def _load_staff_file(up):
     # would mix two companies' figures, so both start fresh here.
     st.session_state["chat_history"] = []
     st.session_state["offer_checks"] = []
+    st.session_state["_last_check_keys"] = {}
 
 def _activate_upload():
     """The staff-list upload box's on-change: the moment a file lands,
@@ -341,6 +354,7 @@ def _back_to_example():
     st.session_state["dataset"] = "example"
     st.session_state["chat_history"] = []
     st.session_state["offer_checks"] = []
+    st.session_state["_last_check_keys"] = {}
     # Going back to the example makes IT the last dataset seen, so the
     # next upload's 'What changed' block compares against the example.
     st.session_state["last_snapshot"] = _snap("the built-in company", EXAMPLE_M)
@@ -449,6 +463,30 @@ def _merit_picture(pct):
     gap_after = gap_summary(df.assign(base_salary=df.base_salary.values + planned))["adjusted_gap_pct"]
     return {"pool": pool, "used1": used1, "used2": used2, "left": left,
             "fix_funded": used1 + used2, "gap_after": gap_after}
+
+
+def _raise_list_frame(pct):
+    """The person-by-person raise list at one budget percentage, with
+    the download's column names — computed the one way, from the same
+    split _merit_picture uses: below-range fixes scaled by the share of
+    that need the pot covers, then 'Fix the pay' group raises scaled
+    the same way. The Export page serves this file (at the Merit page's
+    current budget %, or the 3% default if that page was never visited);
+    only people getting a raise are listed, biggest raise first."""
+    _pool, _u1, _u2, _left = raise_split(pct)
+    _n1, _n2 = M["cost_below_min"], M["cost_adjust_groups"]
+    _below_s, _adjust_s = fix_components(df, M)
+    _s1 = (_u1 / _n1) if _n1 else 0.0
+    _s2 = (_u2 / _n2) if _n2 else 0.0
+    _planned = (_below_s.reindex(df.employee_id).fillna(0).values * _s1
+                + _adjust_s.reindex(df.employee_id).fillna(0).values * _s2)
+    _alloc = pd.DataFrame({"Name": df.name.values, "Employee ID": df.employee_id.values,
+                           "Kind of job": df.family.values, "Level": df.level.values,
+                           "Current pay": df.base_salary.values,
+                           "Planned raise": np.round(_planned, 2)})
+    _alloc = _alloc[_alloc["Planned raise"] > 0].sort_values("Planned raise", ascending=False)
+    _alloc["New pay"] = _alloc["Current pay"] + _alloc["Planned raise"]
+    return _alloc
 
 
 def _leadership_memo_text():
@@ -996,7 +1034,7 @@ def _toggle_chat():
 def render_ask_chat():
     """THE ONE CHATBOT in the app — rendered once per run, after the page
     itself, so it is present on every page exactly once. It is a fixed
-    widget, not part of any page's content: a big 'Ask Chat' button pinned
+    widget, not part of any page's content: a compact chat pill pinned
     to the bottom right of the screen (styled in the global CSS block via
     the containers' st-key- classes). Collapsed, only the button shows.
     Open, the panel above the button carries the ONE shared conversation
@@ -2472,7 +2510,7 @@ def page_overview():
     st.markdown("#### Leadership memo — a draft written from these numbers. Read it and change anything you want before you use it.")
     _memo_text = _leadership_memo_text()
     st.info(_memo_text)
-    st.download_button("Download the leadership memo as a file", _memo_text, file_name="leadership-memo.md", mime="text/markdown")
+    st.write("The memo as a file is on the Export page.")
     st.caption("The system writes the first draft of the memo from these numbers in seconds — a person reads it, changes anything, and sends it.")
     nav_buttons("1. Overview")
 
@@ -2695,10 +2733,7 @@ def page_fairpay():
     budget=st.slider("Money set aside to fix pay (the fix-pay budget)",0,int(M["cost_to_fix"]*1.5)+1000,int(M["cost_to_fix"]),step=5000)
     st.caption("This starts at the full cost of the fix. Change it to match the budget Finance has set aside — if there is no budget yet, leave it at the full cost.")
     st.write(f"The full fix is {fmt(M['cost_below_min'])} to bring people up to the low end of their range + {fmt(M['cost_adjust_groups'])} to fix the 'Fix the pay' groups. Your budget of {fmt(budget)} covers **{min(100, budget/M['cost_to_fix']*100 if M['cost_to_fix'] else 100):.0f}%** of the full fix. The order we spend in: people below the low end of their range first (that is the biggest legal and fairness risk), then the 'Fix the pay' groups.")
-    _fix_csv = FIXLIST.rename(columns={"name":"Name","employee_id":"Employee ID","family":"Kind of job","level":"Level",
-                                       "current_pay":"Current pay","target_pay":"Target pay","raise_needed":"Raise needed"})
-    st.download_button("Download the fix list — one row per person, with the raise each person would get",
-                       _fix_csv.to_csv(index=False), file_name="pay-fix-list.csv", mime="text/csv")
+    st.write("The fix list — one row per person, with the raise each person would get — is on the Export page.")
     st.caption(f"The system builds the fix list person by person — all {len(FIXLIST):,} people who get a raise, with the exact amount for each — in seconds. Putting that list together by hand from the tables above would take days. The groups flagged on this page are the same groups the fix list is priced from.")
     _trigger = M["triage"][M["triage"].action.isin(["Adjust","Justify"])] if len(M["triage"]) else M["triage"]
     st.markdown("#### Groups where the European rule requires a joint pay review")
@@ -2809,6 +2844,29 @@ def page_fairpay():
         )
     nav_buttons("3. Fair Pay & Open Pay Ranges")
 
+def _log_session_check(kind, inputs, row):
+    """Write one check into the session's working record — once. The
+    same dedupe discipline as the chat: a check is logged only when its
+    full input set differs from the last entry logged FOR THAT KIND in
+    this session. The input set is hashed (kind, kind of job, level,
+    place, pay, and the person for a promotion). Re-running the page,
+    switching pages and coming back, or changing an unrelated widget
+    leaves the inputs untouched, so nothing is added; changing the pay
+    or the person changes the inputs, so the new check is added. The
+    two kinds are tracked apart: comparing a fresh offer check against
+    the record's last row overall — which may be a promotion — is what
+    used to re-log BOTH checks on every rerun."""
+    _key = hashlib.sha256(repr((kind,) + tuple(inputs)).encode("utf-8")).hexdigest()
+    _last = st.session_state.setdefault("_last_check_keys", {})
+    if _last.get(kind) == _key:
+        return False
+    _last[kind] = _key
+    _row = dict(row)
+    _row["_key"] = _key
+    _row["_kind"] = kind
+    st.session_state.setdefault("offer_checks", []).append(_row)
+    return True
+
 def page_offer():
     hero("Check any offer against its pay range and the people already doing the job — before it goes out, not after.",
          [("Kinds of job that can be checked:", f"{len(FAMILIES)}"),
@@ -2906,20 +2964,15 @@ def page_offer():
         _prev = _earlier[-1]
         st.info(f"**You checked a similar offer this session** \u2014 {_prev['Planned offer']} in {_prev['Place of work']}: {_prev['Label']}. Its record is in the working record at the bottom of this page.")
     # The working record is real. Every check run here is noted in this
-    # session's record, which the bottom of this page shows. A check is only
-    # added when its details change, so re-running the page does not
-    # pile up copies.
-    if "offer_checks" not in st.session_state:
-        st.session_state["offer_checks"] = []
-    _rec_key = (of, ol, oloc, amt, closing_verdict)
-    if not st.session_state["offer_checks"] or st.session_state["offer_checks"][-1]["_key"] != _rec_key:
-        st.session_state["offer_checks"].append({
-            "_key": _rec_key,
-            "When": datetime.now().strftime("%Y-%m-%d %H:%M"),
-            "Kind of job": of, "Level": ol, "Place of work": oloc,
-            "Planned offer": fmt(amt), "Pay range": f"{fmt(mn)}–{fmt(mx)}",
-            "Label": closing_verdict,
-            "Safer offer": (fmt(safer) if closing_verdict != "Safe to offer" else "—")})
+    # session's record, which the bottom of this page shows. A check is
+    # logged once per distinct set of inputs for its kind (see
+    # _log_session_check), so re-running the page does not pile up copies.
+    _log_session_check("offer", (of, ol, oloc, amt), {
+        "When": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "Kind of job": of, "Level": ol, "Place of work": oloc,
+        "Planned offer": fmt(amt), "Pay range": f"{fmt(mn)}–{fmt(mx)}",
+        "Label": closing_verdict,
+        "Safer offer": (fmt(safer) if closing_verdict != "Safe to offer" else "—")})
     st.caption("This check has been noted in the working record at the bottom of this page.")
     st.markdown("#### Check a promotion before it's final")
     st.write("The same check, run before a promotion is confirmed: pick the person, and the check looks at the pay proposed for the new level against that level's range and the people already at that level — and notes it in the same working record, with its label.")
@@ -2964,14 +3017,11 @@ def page_offer():
         st.error("\n\n".join(_plines))
     else:
         st.warning("\n\n".join(_plines))
-    _prec_key = ("promo", _promo_emp, _to_level, int(_promo_pay), _plabel)
-    if not st.session_state["offer_checks"] or st.session_state["offer_checks"][-1]["_key"] != _prec_key:
-        st.session_state["offer_checks"].append({
-            "_key": _prec_key,
-            "When": datetime.now().strftime("%Y-%m-%d %H:%M"),
-            "Kind of job": f"{_pr.family} \u2014 promotion", "Level": _to_level, "Place of work": _pr.location,
-            "Planned offer": fmt(_promo_pay), "Pay range": f"{fmt(_pmn)}\u2013{fmt(_pmx)}",
-            "Label": _plabel, "Safer offer": (fmt(_pmid) if _plabel != "Safe to offer" else "\u2014")})
+    _log_session_check("promotion", (_promo_emp, _pr.family, _to_level, _pr.location, int(_promo_pay)), {
+        "When": datetime.now().strftime("%Y-%m-%d %H:%M"),
+        "Kind of job": f"{_pr.family} \u2014 promotion", "Level": _to_level, "Place of work": _pr.location,
+        "Planned offer": fmt(_promo_pay), "Pay range": f"{fmt(_pmn)}\u2013{fmt(_pmx)}",
+        "Label": _plabel, "Safer offer": (fmt(_pmid) if _plabel != "Safe to offer" else "\u2014")})
     st.caption("This promotion check has been noted in the working record at the bottom of this page, alongside the offer checks.")
     with st.expander("The check reads — the offer and promotion check"):
         st.markdown(
@@ -2988,7 +3038,7 @@ def page_offer():
     if not _checks:
         st.write("Nothing checked yet this session — checks you run on this page appear here.")
     else:
-        _rec_show = pd.DataFrame([{k: v for k, v in r.items() if k != "_key"} for r in _checks])
+        _rec_show = pd.DataFrame([{k: v for k, v in r.items() if k not in ("_key", "_kind")} for r in _checks])
         st.dataframe(_rec_show, use_container_width=True, hide_index=True)
         st.write(f"{len(_checks)} check(s) recorded this session. Each one still needs a person to approve it in writing before it goes out — the record shows the label the check gave, not what was decided.")
     nav_buttons("4. Check a Job Offer")
@@ -3213,12 +3263,7 @@ def page_merit():
         }, aria_label="Bar chart of the fix money by kind of job. The table above the chart has the same figures.")
         st.caption("Click on each bar to find the exact amount.")
         st.caption("The table above has the same money by kind of job; this picture only makes the split easier to compare.")
-    _alloc_csv = _alloc.rename(columns={"name":"Name","employee_id":"Employee ID","family":"Kind of job","level":"Level",
-                                        "current_pay":"Current pay","planned_raise":"Planned raise"})
-    _alloc_csv["New pay"] = _alloc_csv["Current pay"] + _alloc_csv["Planned raise"]
-    st.download_button("Download the raise list from this budget (a file your payroll system can read)",
-                       _alloc_csv.to_csv(index=False), file_name="merit-raise-list.csv", mime="text/csv")
-    st.caption("The system writes the raise list for the whole company from the chosen budget in seconds — name by name, ready for payroll, instead of a spreadsheet built by hand.")
+    st.write("The raise list from this budget — a file your payroll system can read — is on the Export page.")
     with st.expander("The check reads — how we got here in the raise budget"):
         st.markdown(
          "The steps below are the method — what the check does for any company. The figures in them are the ones from this check.\n"
@@ -3466,9 +3511,13 @@ def page_export():
         _byfam_csv = "Kind of job,Fix money\n"
     st.download_button("Download where the fix money goes, by kind of job",
                        _byfam_csv, file_name="fix-money-by-kind-of-job.csv", mime="text/csv")
+    _raise_pct = float(st.session_state.get("merit_pct", 3.0))
+    st.download_button("Download the raise list from the current budget \u2014 a file your payroll system can read",
+                       _raise_list_frame(_raise_pct).to_csv(index=False),
+                       file_name="merit-raise-list.csv", mime="text/csv")
     _checks = st.session_state.get("offer_checks", [])
     if _checks:
-        _rec = pd.DataFrame([{k: v for k, v in r.items() if k != "_key"} for r in _checks])
+        _rec = pd.DataFrame([{k: v for k, v in r.items() if k not in ("_key", "_kind")} for r in _checks])
         st.download_button("Download the working record from this session",
                            _rec.to_csv(index=False), file_name="working-record.csv", mime="text/csv")
     else:
