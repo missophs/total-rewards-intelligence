@@ -335,6 +335,26 @@ def _back_to_example():
     st.session_state["last_snapshot"] = _snap("the built-in example", EXAMPLE_M)
     st.session_state["prev_snapshot"] = None
 
+def _upload_is_active():
+    """True only while an uploaded staff list is the ACTIVE working
+    dataset — the very state the back-to-example fix maintains:
+    dataset is 'upload', a bundle is loaded, and the active file is
+    not the one deactivated by 'Back to the built-in example'. Read
+    fresh from the session at render time, never from a snapshot
+    taken earlier in the run, so anything gated on it — the
+    Your-numbers panel above all — appears and disappears with the
+    dataset actually in charge: the moment the visitor goes back to
+    the built-in example, the panel is gone, whether or not the file
+    is still sitting in the upload box."""
+    if st.session_state.get("dataset") != "upload":
+        return False
+    if "upload_bundle" not in st.session_state:
+        return False
+    _active = st.session_state.get("active_upload_id")
+    if _active is None:
+        return False
+    return _active != st.session_state.get("deactivated_upload_id")
+
 def _dataset_banner():
     """While an uploaded staff list is the working dataset, every page
     carries the way back to the built-in example at the top. There is
@@ -1729,7 +1749,12 @@ def _put_your_numbers_in():
     if (not DATA_SOURCE_NAME and _ident_now is not None
             and _ident_now == st.session_state.get("deactivated_upload_id")):
         st.caption("Showing the built-in example. To work from a file again, drop in a different one, or take that file out of the box and drop it back in.")
-    if DATA_SOURCE_NAME:
+    # The panel is an OUTPUT of the uploaded dataset being ACTIVE, so
+    # its gate is the active-dataset state itself (_upload_is_active),
+    # read fresh here — not the run's opening snapshot. After 'Back to
+    # the built-in example' the panel must not linger on the page just
+    # because the deactivated file is still sitting in the box.
+    if _upload_is_active():
         _your_numbers_panel()
 
 def _your_numbers_panel():
@@ -1739,6 +1764,10 @@ def _your_numbers_panel():
     the leftover gap from the same fair-reasons check, the groups
     flagged at 5% or more with their labels (as a chart, click a bar
     for its detail), who is below their range, and the fix cost."""
+    if not _upload_is_active():
+        # Defence in depth: the panel renders only while the uploaded
+        # dataset is the active one — never on the built-in example.
+        return
     _b = st.session_state["upload_bundle"]
     st.markdown("#### Your numbers — worked out from your file")
     st.write("Nothing here was typed in. Every figure below is calculated from the file you dropped in — and so is every other page of the app while this file is loaded.")
