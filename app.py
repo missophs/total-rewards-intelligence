@@ -250,7 +250,7 @@ st.markdown("""
 """, unsafe_allow_html=True)
 
 @st.cache_data
-def load():
+def load(_cache_version="2026-12-10-race-starting-gaps"):
     df = generate_employees()
     M = compute_metrics(df)
     prior = gap_summary(generate_prior_employees())
@@ -2670,33 +2670,155 @@ LADDER_HTML = r"""
     var group = new THREE.Group();
     scene.add(group);
     var ground = new THREE.Mesh(
-      new THREE.PlaneGeometry(18.6, 3.6),
+      new THREE.PlaneGeometry(1, 3.0),
       new THREE.MeshLambertMaterial({ color: 0xdfe9f4 }));
     ground.rotation.x = -Math.PI / 2;
     ground.position.y = -0.02;
     group.add(ground);
 
-    var TOP = 4.0, SPACING = 1.95, FRONT = -0.30, SWAY_AMP = 0.05, SWAY_SPEED = 0.25;
-    // Label pills can never overlap, by construction. A label is a
-    // billboard: it always faces the camera at its full world width.
-    // The gap between neighbouring label centres, though, is
-    // foreshortened by the scene's total yaw — the group's FRONT
-    // angle, plus the sway's swing, plus the camera's own sideways
-    // offset in fitCamera (0.16 across against 0.89 forward). At the
-    // worst sway position that gap on screen is
-    //   SPACING * cos(|FRONT| + SWAY_AMP + atan(0.16 / 0.89))
-    //   = 1.95 * cos(0.528) ≈ 1.95 * 0.863 ≈ 1.68 world units.
-    // The pill's world width is 0.80 * SPACING = 1.56 — strictly
-    // under that worst-case gap — and the pill drawn inside the
-    // label texture is narrower still (492 of 512 canvas units,
-    // ≈ 1.50). So two neighbouring pills cannot touch at any sway
-    // position and at any frame width, and the level + full pay
-    // figure stay readable: the canvas, its fonts and its padding
-    // are unchanged, only the texture's on-screen size follows
-    // LABEL_W. (The Dec 9 fix before this set the pill to a flat
-    // 1.42 world units — wider than the foreshortened gap — and the
-    // pills still overlapped at their edges live.)
+    var TOP = 4.0, SPACING = 1.95, FRONT = -0.18, SWAY_AMP = 0.04, SWAY_SPEED = 0.25;
+    // Label pills can never overlap, by construction — and now by
+    // projection as well. A label is a billboard at its full world
+    // width, LABEL_W = SPACING * 0.80 (scaled with the fitted
+    // spacing, so the construction holds at every frame width).
+    // The old camera sat close with a wide 38-degree lens and a
+    // -0.30 yaw: the row's near end loomed and its far end shrank,
+    // so neighbouring pills at the far (left) end projected wider
+    // than the gap between their centres and touched live, whatever
+    // the flat-world arithmetic said. The fitted camera below is a
+    // flatter one — 20-degree lens, farther back, FRONT yaw -0.18,
+    // sway +-0.04 — and ladderFit projects every bar corner and
+    // label box at both sway extremes, so the no-overlap geometry
+    // is the projected geometry, asserted in tests_ladder_smoke.mjs
+    // at desktop and narrower widths.
     var LABEL_W = SPACING * 0.80, LABEL_H = LABEL_W / 2;
+
+    /* LADDER_FIT_BEGIN — pure projection math, no THREE: the smoke
+       test extracts and runs exactly this code. */
+    var LADDER_FOV = 20;
+    function _vnorm(v) { var l = Math.sqrt(v[0]*v[0]+v[1]*v[1]+v[2]*v[2]);
+      return [v[0]/l, v[1]/l, v[2]/l]; }
+    function _vcross(a, b) { return [a[1]*b[2]-a[2]*b[1],
+      a[2]*b[0]-a[0]*b[2], a[0]*b[1]-a[1]*b[0]]; }
+    function _vdot(a, b) { return a[0]*b[0]+a[1]*b[1]+a[2]*b[2]; }
+    var LADDER_DIR = _vnorm([0.08, 0.28, 0.96]);
+    var _L_FWD = [-LADDER_DIR[0], -LADDER_DIR[1], -LADDER_DIR[2]];
+    var _L_RIGHT = _vnorm(_vcross(_L_FWD, [0, 1, 0]));
+    var _L_UP = _vcross(_L_RIGHT, _L_FWD);
+    var _L_HALFTAN = Math.tan(LADDER_FOV * Math.PI / 360);
+    // Every point that must stay in frame, in world space, at one
+    // sway position: each bar's 8 corners, each label billboard's
+    // 4 corners, and the ground's 4 corners.
+    function ladderPoints(top, ss, ratios, lifts, sway) {
+      var lw = SPACING * ss * 0.80, lh = lw / 2, pts = [];
+      var th = FRONT + sway, c = Math.cos(th), sn = Math.sin(th);
+      function rot(p) { return [p[0]*c + p[2]*sn, p[1], -p[0]*sn + p[2]*c]; }
+      ratios.forEach(function (r, i) {
+        var x = (i - (ratios.length - 1) / 2) * SPACING * ss;
+        var h = Math.max(r, 0.02) * top;
+        [-0.525, 0.525].forEach(function (dx) {
+          [0, h].forEach(function (y) {
+            [-0.75, 0.75].forEach(function (dz) { pts.push(rot([x+dx, y, dz])); });
+          });
+        });
+        var cen = rot([x, h + 0.72 + lifts[i], 0]);
+        [-1, 1].forEach(function (a) { [-1, 1].forEach(function (b) {
+          pts.push([cen[0] + a*_L_RIGHT[0]*lw/2 + b*_L_UP[0]*lh/2,
+                    cen[1] + a*_L_RIGHT[1]*lw/2 + b*_L_UP[1]*lh/2,
+                    cen[2] + a*_L_RIGHT[2]*lw/2 + b*_L_UP[2]*lh/2]);
+        }); });
+      });
+      var gw = (ratios.length - 1) / 2 * SPACING * ss + 1.0;
+      [-gw, gw].forEach(function (dx) {
+        [-1.5, 1.5].forEach(function (dz) { pts.push(rot([dx, 0, dz])); });
+      });
+      return pts;
+    }
+    function _ladderProjectPoint(p, cam, aspect) {
+      var v = [p[0]-cam[0], p[1]-cam[1], p[2]-cam[2]];
+      var dep = _vdot(v, _L_FWD);
+      return [_vdot(v, _L_RIGHT) / (dep * _L_HALFTAN * aspect),
+              _vdot(v, _L_UP) / (dep * _L_HALFTAN)];
+    }
+    function ladderBounds(top, ss, dist, target, aspect, ratios, lifts) {
+      var cam = [target[0] + LADDER_DIR[0]*dist,
+                 target[1] + LADDER_DIR[1]*dist,
+                 target[2] + LADDER_DIR[2]*dist];
+      var x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9;
+      [-SWAY_AMP, 0, SWAY_AMP].forEach(function (sway) {
+        ladderPoints(top, ss, ratios, lifts, sway).forEach(function (p) {
+          var q = _ladderProjectPoint(p, cam, aspect);
+          if (q[0] < x0) x0 = q[0]; if (q[0] > x1) x1 = q[0];
+          if (q[1] < y0) y0 = q[1]; if (q[1] > y1) y1 = q[1];
+        });
+      });
+      return [x0, x1, y0, y1];
+    }
+    // Deterministic fit: iterate the projected bounding box (bars +
+    // labels + ground, both sway extremes) until it fills the frame
+    // with a small even margin on all sides. Bar height (top) and
+    // spacing scale trade against each other so the scene's shape
+    // matches the frame's shape at any width — no pooled blank
+    // above at desktop width, nothing clipped at narrower widths.
+    function ladderFit(aspect, ratios, lifts) {
+      var top = 4.0, ss = 1.0, dist = 26.0, target = [0, 2.0, 0];
+      function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+      for (var it = 0; it < 40; it++) {
+        var b = ladderBounds(top, ss, dist, target, aspect, ratios, lifts);
+        var w = b[1] - b[0], h = b[3] - b[2];
+        var r = clamp(Math.sqrt(h / w), 0.9, 1.11);
+        ss = clamp(ss * r, 0.8, 1.5);
+        top = clamp(top / r, 3.0, 6.5);
+        dist *= Math.max(w, h) / 1.88;
+        var sx = (b[0] + b[1]) / 2 * dist * _L_HALFTAN * aspect;
+        var sy = (b[2] + b[3]) / 2 * dist * _L_HALFTAN;
+        target = [target[0] + _L_RIGHT[0]*sx + _L_UP[0]*sy,
+                  target[1] + _L_RIGHT[1]*sx + _L_UP[1]*sy,
+                  target[2] + _L_RIGHT[2]*sx + _L_UP[2]*sy];
+      }
+      return { top: top, spacingScale: ss, dist: dist, target: target,
+               dir: LADDER_DIR, fov: LADDER_FOV,
+               bounds: ladderBounds(top, ss, dist, target, aspect, ratios, lifts) };
+    }
+    // Projected bar and label boxes at one sway position — what the
+    // smoke test asserts (inside frame, labels never overlapping).
+    function ladderBoxes(fit, aspect, ratios, lifts, sway) {
+      var cam = [fit.target[0] + LADDER_DIR[0]*fit.dist,
+                 fit.target[1] + LADDER_DIR[1]*fit.dist,
+                 fit.target[2] + LADDER_DIR[2]*fit.dist];
+      var lw = SPACING * fit.spacingScale * 0.80, lh = lw / 2;
+      var th = FRONT + sway, c = Math.cos(th), sn = Math.sin(th);
+      function rot(p) { return [p[0]*c + p[2]*sn, p[1], -p[0]*sn + p[2]*c]; }
+      function boxOf(pts) {
+        var xs = [], ys = [];
+        pts.forEach(function (p) {
+          var q = _ladderProjectPoint(p, cam, aspect);
+          xs.push(q[0]); ys.push(q[1]);
+        });
+        return { x0: Math.min.apply(null, xs), x1: Math.max.apply(null, xs),
+                 y0: Math.min.apply(null, ys), y1: Math.max.apply(null, ys) };
+      }
+      var bars = [], labels = [];
+      ratios.forEach(function (r, i) {
+        var x = (i - (ratios.length - 1) / 2) * SPACING * fit.spacingScale;
+        var h = Math.max(r, 0.02) * fit.top, corners = [];
+        [-0.525, 0.525].forEach(function (dx) {
+          [0, h].forEach(function (y) {
+            [-0.75, 0.75].forEach(function (dz) { corners.push(rot([x+dx, y, dz])); });
+          });
+        });
+        bars.push(boxOf(corners));
+        var cen = rot([x, h + 0.72 + lifts[i], 0]), lc = [];
+        [-1, 1].forEach(function (a) { [-1, 1].forEach(function (bb) {
+          lc.push([cen[0] + a*_L_RIGHT[0]*lw/2 + bb*_L_UP[0]*lh/2,
+                   cen[1] + a*_L_RIGHT[1]*lw/2 + bb*_L_UP[1]*lh/2,
+                   cen[2] + a*_L_RIGHT[2]*lw/2 + bb*_L_UP[2]*lh/2]);
+        }); });
+        labels.push(boxOf(lc));
+      });
+      return { bars: bars, labels: labels };
+    }
+    /* LADDER_FIT_END */
     var maxMid = Math.max.apply(null, DATA.steps.map(function (s) { return s.mid; }));
     var LIGHT = new THREE.Color(0x8fc1ee), DARK = new THREE.Color(0x14497e),
         TEAL = new THREE.Color(0x14b8a6);
@@ -2758,36 +2880,37 @@ LADDER_HTML = r"""
     }
     window.__ladderHighlight = setSelected;
 
-    // The camera is fitted from the bars' bounding box at their final
-    // extents (labels included), never from payload numbers alone.
-    // The box carries the labels' half-width AND an allowance for the
-    // sway's swing, and the fitted distance is pulled back a further
-    // tenth — so at every sway position all nine bars and their full
-    // labels stay inside the frame: no label overlaps its neighbour
-    // (labels are narrower than the bar spacing) and the last bar's
-    // label never runs off the right edge.
-    var halfSpan = (DATA.steps.length - 1) / 2 * SPACING + 0.75 + 0.55;
-    var barBox = new THREE.Box3(
-      new THREE.Vector3(-halfSpan, 0, -1), new THREE.Vector3(halfSpan, TOP + 1.25, 1));
-    var camera = new THREE.PerspectiveCamera(38, 1, 0.1, 400);
+    // The camera is fitted deterministically from the projected
+    // bounding box of bars + labels + ground at both sway extremes
+    // (ladderFit above): bar height and spacing scale trade so the
+    // scene fills the frame's shape at any width, the distance and
+    // look point centre the box with a small even margin — no
+    // hand-tuned elevation or pull-back, no blank pooled above, no
+    // bar or label clipped at any edge.
+    var camera = new THREE.PerspectiveCamera(LADDER_FOV, 1, 0.1, 400);
+    var lastFit = null;
     function fitCamera() {
       var w = BOX.clientWidth, h = BOX.clientHeight;
       if (!w || !h) return false;
       camera.aspect = w / h;
-      var halfTan = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
-      var size = barBox.getSize(new THREE.Vector3());
-      var centre = barBox.getCenter(new THREE.Vector3());
-      // Fitted tight so the ladder fills the frame: small margins,
-      // almost no pull-back, a lower camera (the ground plane no
-      // longer spills off the bottom), and the look point dropped a
-      // little so the scene sits up in the frame with no pooled
-      // blank above the labels and nothing cut at the bottom.
-      var need = Math.max((size.x / 2 + 0.6) / (halfTan * camera.aspect),
-                          (size.y / 2 + 0.35) / halfTan);
-      var dist = Math.max(need * 1.03, 9);
-      camera.position.set(centre.x + dist * 0.16, centre.y + dist * 0.34,
-                          centre.z + dist * 0.89);
-      camera.lookAt(centre.x, centre.y - 0.35, centre.z);
+      var ratios = bars.map(function (b) { return b.step.mid / maxMid; });
+      var lifts = bars.map(function (b) { return b.lift; });
+      var fit = ladderFit(camera.aspect, ratios, lifts);
+      lastFit = fit;
+      TOP = fit.top;
+      var effSpacing = SPACING * fit.spacingScale;
+      LABEL_W = effSpacing * 0.80; LABEL_H = LABEL_W / 2;
+      bars.forEach(function (b, i) {
+        b.x = (i - (bars.length - 1) / 2) * effSpacing;
+        b.mesh.position.x = b.x;
+        b.h = Math.max(ratios[i], 0.02) * TOP;
+        b.spr.scale.set(LABEL_W, LABEL_H, 1);
+      });
+      ground.scale.x = 2 * ((bars.length - 1) / 2 * effSpacing + 1.0);
+      camera.position.set(fit.target[0] + fit.dir[0] * fit.dist,
+                          fit.target[1] + fit.dir[1] * fit.dist,
+                          fit.target[2] + fit.dir[2] * fit.dist);
+      camera.lookAt(fit.target[0], fit.target[1], fit.target[2]);
       camera.updateProjectionMatrix();
       return true;
     }
@@ -2812,11 +2935,9 @@ LADDER_HTML = r"""
       return r.width > 0 && r.bottom > 0 && r.top < (window.innerHeight || 0);
     }
     function barsVisible() {
-      camera.updateMatrixWorld();
-      var frustum = new THREE.Frustum();
-      frustum.setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(
-        camera.projectionMatrix, camera.matrixWorldInverse));
-      return frustum.intersectsBox(barBox);
+      if (!lastFit) return false;
+      var b = lastFit.bounds;
+      return b[0] > -1 && b[1] < 1 && b[2] > -1 && b[3] < 1;
     }
     function place(t) {
       bars.forEach(function (b, i) {
@@ -3717,11 +3838,21 @@ def page_fairpay():
     if len(_rg):
         def _signed_pct(v):
             return "0.0%" if round(float(v), 1) == 0 else f"{float(v):+.1f}%".replace("-", "−")
+        # Starting gaps are worked out here, from the staff list on
+        # screen: each group's middle pay compared with everyone's
+        # middle pay, White included like every other group. (They
+        # used to ride in from the cached engine bundle, which is
+        # how the old versus-White figures survived a redeploy live
+        # under the new heading.)
+        _all_med = float(df.base_salary.median())
+        _start_gap = {g: (1 - float(df[df.race_ethnicity == g].base_salary.median()) / _all_med) * 100
+                      if _all_med else 0.0 for g in _rg.group}
         _rg_show = pd.DataFrame({
             "Group": _rg.group,
             "People": _rg.n,
             "Middle pay": _rg.median_base.map(fmt),
-            "Starting gap compared with everyone (%)": _rg.raw_gap_pct.map(_signed_pct),
+            "Starting gap compared with everyone (%)": _rg.group.map(
+                lambda g: _signed_pct(round(_start_gap[g], 1))),
             "Gap left after fair reasons, compared with everyone (%)": _rg.leftover_gap_pct.map(_signed_pct)})
         st.dataframe(_rg_show, use_container_width=True, hide_index=True)
         if len(_rg) > 1:
@@ -4322,7 +4453,7 @@ def page_merit():
                        disabled=["Name", "Level", "Rating (1–5)", "Current pay", "Performance raise"],
                        column_config={"Performance raise (%)": st.column_config.NumberColumn(
                            "Performance raise (%)", min_value=0.0, max_value=15.0,
-                           step=0.1, format="%.2f%%")})
+                           step=0.01, format="%.2f%%")})
         st.write(f"**{_team} total performance raises: {fmt(float(_tdf.perf_d.sum()))}** across {len(_tdf)} people.")
         def _perf_reset():
             st.session_state.pop("perf_pct_edits", None)
