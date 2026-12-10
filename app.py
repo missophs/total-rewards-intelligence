@@ -1764,19 +1764,20 @@ function(data, root, reduced, d3) {
   // The answer column: the box sits BESIDE the clicked line, level
   // with that row, and moves with whichever row is clicked — never
   // fixed at the top, where a click far down looked like nothing
-  // happened. It opens at the top carrying the click instruction.
+  // happened. There is no placeholder box: the bold-italic click
+  // line above the chart already says what to do, so the figures
+  // box appears only once a bar is clicked.
   var answerCol = layout.append('div')
     .style('flex', '0 0 272px').style('position', 'relative');
   var panel = answerCol.append('div')
     .attr('class', 'flag-answer')
+    .style('display', 'none')
     .style('position', 'absolute').style('left', '0').style('right', '0')
     .style('top', '0')
     .style('background', '#eef4fb')
     .style('border', '2px solid #14497e').style('border-radius', '8px')
     .style('padding', '10px 12px').style('font-size', '13.5px')
-    .style('line-height', '1.45').style('color', '#1f2a37')
-    .style('font-weight', '700').style('font-style', 'italic')
-    .text('Click a bar \u2014 that group\u2019s figures show here, beside that line.');
+    .style('line-height', '1.45').style('color', '#1f2a37');
   var chartW = Math.max(W - 288, 320);
   // Text measuring: canvas where the browser offers it, a
   // per-character estimate where it does not. Every layout decision
@@ -1789,6 +1790,14 @@ function(data, root, reduced, d3) {
     return t.length * 7.0;
   }
   var FONT = '12.5px Arial, sans-serif';
+  // Every drawn bar is a group paid LESS, so its gap is worded that
+  // way — '14.4% less', never a bare percentage a reader has to
+  // guess the direction of. (A below-line row, never drawn, could
+  // run the other way; it is worded 'more' so its detail stays true.)
+  function gapWords(gap) {
+    return gap >= 0 ? gap.toFixed(1) + '% less'
+                    : Math.abs(gap).toFixed(1) + '% more';
+  }
   var ctl = left.append('div')
     .style('margin', '2px 0 6px 0').style('font-size', '13px').style('color', '#1f2a37');
   // The count line inside the chart. Where the page hands the line
@@ -1845,9 +1854,12 @@ function(data, root, reduced, d3) {
   // itself always keeps more than half the chart.
   var valW = 0;
   rows.forEach(function(r){
-    valW = Math.max(valW, measure(r.gap.toFixed(1) + '% \u2014 ' + r.action, FONT));
+    valW = Math.max(valW, measure(gapWords(r.gap) + ' \u2014 ' + r.action, FONT));
   });
-  var plotR = Math.max(chartW - valW - 14, 90);
+  // The floor is low on purpose: with '% less' in every value label
+  // the widest label is long, and at a narrow frame the plot must
+  // give way so the label still fits inside the frame whole.
+  var plotR = Math.max(chartW - valW - 14, 40);
   var svg = left.append('svg')
     .attr('width', chartW).attr('height', H)
     .attr('role', 'img').attr('aria-label', data.aria);
@@ -1864,7 +1876,7 @@ function(data, root, reduced, d3) {
     var group = r.everyone
       ? r.family + ' \u2014 everyone at Level ' + r.level + ' in ' + r.family
       : r.label;
-    return group + ': gap ' + r.gap.toFixed(1) + '% \u2014 labeled \u2018' + r.action +
+    return group + ': gap ' + gapWords(r.gap) + ' \u2014 labeled \u2018' + r.action +
       '\u2019 \u2014 ' + r.people + ' people in the group.';
   }
   titleY.forEach(function(t){
@@ -1920,12 +1932,12 @@ function(data, root, reduced, d3) {
     }
     // The value label sits directly after its bar's end, so the row
     // reads as one line: name, bar, then its gap and label.
-    var vtext = r.gap.toFixed(1) + '% \u2014 ' + r.action;
+    var vtext = gapWords(r.gap) + ' \u2014 ' + r.action;
     var lab = svg.append('text')
       .attr('x', Math.max(x(r.gap), 1) + 8).attr('y', barY + 13).attr('text-anchor', 'start')
       .style('font-size', '12.5px').style('fill', '#1f2a37')
       .style('pointer-events', 'none');
-    lab.append('tspan').style('font-weight', '700').text(r.gap.toFixed(1) + '%');
+    lab.append('tspan').style('font-weight', '700').text(gapWords(r.gap));
     lab.append('tspan').text(' \u2014 ' + r.action);
     barEls.push(bar); labEls.push(lab);
     hitRows.push({ r: r, gy: gy, bar: bar });
@@ -1941,7 +1953,8 @@ function(data, root, reduced, d3) {
   function showAnswer(i) {
     selectedIdx = i;
     var h = hitRows[i];
-    panel.style('font-weight', '400').style('font-style', 'normal')
+    panel.style('display', 'block')
+      .style('font-weight', '400').style('font-style', 'normal')
       .text(detail(h.r));
     var svgTop = svg.node().offsetTop || 0;
     var topPx = svgTop + (curRowY[i] >= 0 ? curRowY[i] : 0);
@@ -2036,17 +2049,28 @@ function(data, root, reduced, d3) {
     var total = (data.total != null) ? data.total : rows.length;
     var count = (data.counts && data.counts[line] != null) ? data.counts[line] : drawn;
     var txt = count + ' of ' + total + ' groups have a leftover gap of ' + line + '% or bigger';
-    if (drawn < count) txt += ' \u2014 showing the ' + drawn + ' biggest of them';
+    // The merged picture carries both checks, so the count line says
+    // how the total splits — how many from the sex check and how
+    // many by race — at whichever line is picked. The split counts
+    // come from the app (data.splitCounts), worked out from the
+    // active dataset the same way as the merged count.
+    if (data.splitCounts && data.splitCounts.sex && data.splitCounts.race
+        && data.splitCounts.sex[line] != null && data.splitCounts.race[line] != null) {
+      txt += ' \u2014 ' + data.splitCounts.sex[line] +
+        ' from the sex check (women versus men) and ' +
+        data.splitCounts.race[line] + ' by race';
+    }
+    txt += '.';
+    if (drawn < count) txt += ' Showing the ' + drawn + ' biggest of them.';
     countTxt.text(txt);
     // The answer box stays beside its row when the line changes; if
-    // that row is no longer drawn, the box returns to the top with
-    // the click instruction.
+    // that row is no longer drawn, the box goes away again — there
+    // is no placeholder to fall back to.
     if (selectedIdx >= 0) {
       if (curRowY[selectedIdx] >= 0) { showAnswer(selectedIdx); }
       else {
         selectedIdx = -1;
-        panel.style('top', '0').style('font-weight', '700').style('font-style', 'italic')
-          .text('Click a bar \u2014 that group\u2019s figures show here, beside that line.');
+        panel.style('display', 'none').style('top', '0').text('');
       }
     }
   }
@@ -3786,9 +3810,15 @@ def page_fairpay():
                     if any(r["gap"] >= _flag_line for r in _rows))
     d3_component("flaggedGroupsAll", {"blocks": _flag_blocks, "aria": _flag_aria, "panel": "side",
                                       "counts": _merged_counts, "line": _flag_line,
+                                      "splitCounts": {"sex": _flag_counts,
+                                                      "race": _race_flag_counts},
                                       "clickLine": "Click a bar to see the group's figures beside that line.",
                                       "total": int(len(_flag_cells)) + int(len(_race_cells_all))}, FLAG_BARS_JS,
-                 height=_n_draw * 46 + _n_titles * 62 + 58, aria_label=_flag_aria)
+                 # +76 (not +58): the count line now states the
+                 # sex/race split and can wrap to a second line at
+                 # narrower widths; the frame carries that line so
+                 # the last row is never clipped.
+                 height=_n_draw * 46 + _n_titles * 62 + 76, aria_label=_flag_aria)
     _race_overall = RACE["by_group"][RACE["by_group"].shown]
     if len(_race_overall):
         _ro_bits = " · ".join(
