@@ -255,6 +255,22 @@ def _mean(s):
     """Mean of a possibly-empty series — 0.0 when there is nobody in it."""
     return float(s.mean()) if len(s) else 0.0
 
+def _fair_controls(df):
+    """The numeric fair reasons held equal in every check: time in the
+    job always; performance only when the file actually carries
+    performance figures that vary. A company may run a separate merit
+    cycle and have new ratings, old ones, or none in the file at all
+    (Dec 10 review): with no Performance column the check still runs
+    and performance is simply not held equal; with the column, the
+    ratings in the file are what's held equal — old ratings are never
+    needed and never compared with new ones."""
+    extra = ["tenure_years"]
+    if "performance" in df.columns:
+        _perf = pd.to_numeric(df["performance"], errors="coerce")
+        if _perf.notna().any() and _perf.nunique() > 1:
+            extra.append("performance")
+    return extra
+
 def compute_metrics(df):
     m={}
     m["headcount"]=len(df); m["total_base"]=float(df.base_salary.sum())
@@ -264,7 +280,7 @@ def compute_metrics(df):
     m["median_base_female"]=_med(df[df.gender=="Female"].base_salary)
     m["raw_gap_pct"]=float((1-m["median_base_female"]/m["median_base_male"])*100) if m["median_base_male"] and m["median_base_female"] else 0.0
     # Adjusted gap: OLS log pay, controls family/level/location/tenure/performance; gender audit-only here
-    X=_design(df,["family","level_label","location"],extra=["tenure_years","performance"])
+    X=_design(df,["family","level_label","location"],extra=_fair_controls(df))
     X["is_female"]=(df.gender=="Female").astype(float).values
     X["is_nonbinary"]=(df.gender=="Non-binary").astype(float).values
     y=np.log(df.base_salary.values)
@@ -326,7 +342,7 @@ def compute_metrics(df):
     # 4 years it is earned).
     m["stock_yearly_dollars"]=float(df.equity_grant_value.sum()/4)
     # Ridge model (NO protected attributes)
-    feats=["family","level_label","location"]; num=["tenure_years","performance"]
+    feats=["family","level_label","location"]; num=_fair_controls(df)
     Xall=df[feats+num]; yv=df.base_salary.values
     pre=ColumnTransformer([("cat",OneHotEncoder(handle_unknown="ignore"),feats)],remainder="passthrough")
     pipe=Pipeline([("pre",pre),("model",Ridge(alpha=10.0))])
@@ -431,7 +447,7 @@ def gap_summary(df):
     med_m=_med(df[df.gender=="Male"].base_salary); med_f=_med(df[df.gender=="Female"].base_salary)
     raw=float((1-med_f/med_m)*100) if med_m and med_f else 0.0
     if len(df)>=2:
-        X=_design(df,["family","level_label","location"],extra=["tenure_years","performance"])
+        X=_design(df,["family","level_label","location"],extra=_fair_controls(df))
         X["is_female"]=(df.gender=="Female").astype(float).values
         y=np.log(df.base_salary.values)
         ols=LinearRegression().fit(X,y)
@@ -450,66 +466,92 @@ def generate_prior_employees():
 RACE_MIN_CELL = 8    # smallest group size for a family+level flag (same as the gender check)
 RACE_MIN_GROUP = 30  # smallest group size for a company-wide leftover gap to be shown
 
+RACE_GROUPS = ["White", "Black", "Hispanic/Latino", "Asian", "Other / Multiracial"]
+
+def _race_groups_present(df):
+    return [r for r in RACE_GROUPS if r in set(df.race_ethnicity)]
+
+def _race_leftover_vs_whole(df):
+    """Leftover gap for every race group in df, measured against the
+    WHOLE of df (all staff, or all women / all men when df is that
+    population) — White included as one of the groups, never the
+    yardstick. The fair-reasons check (kind of job, level, location,
+    time in the job, performance held equal) gives each group an
+    effect; the whole is the people-weighted average of those
+    effects, and a group's figure is how far it sits from that
+    average: positive means paid less than the whole, negative means
+    paid more, zero means level with the whole. Returns
+    {group: leftover_gap_pct} unrounded."""
+    groups = _race_groups_present(df)
+    if len(df) < 2 or len(groups) < 2:
+        return {r: 0.0 for r in groups}
+    X = _design(df, ["family", "level_label", "location"],
+                extra=_fair_controls(df))
+    for r in groups[1:]:
+        X[f"race::{r}"] = (df.race_ethnicity == r).astype(float).values
+    y = np.log(df.base_salary.values)
+    ols = LinearRegression().fit(X, y); cols = list(X.columns)
+    effects = {groups[0]: 0.0}
+    for r in groups[1:]:
+        effects[r] = float(ols.coef_[cols.index(f"race::{r}")])
+    whole = sum(effects[r] * int((df.race_ethnicity == r).sum())
+                for r in groups) / len(df)
+    return {r: float(-(effects[r] - whole) * 100) for r in groups}
+
 def race_audit(df):
     """The same fairness check as the gender audit, with race/ethnicity as the
     lens instead. Fair reasons held equal: kind of job, level, location,
-    time in the job, performance. White staff are the comparison group (the
-    largest group). Returns a dict of DataFrames and figures for Page 3."""
-    out={}
-    X=_design(df,["family","level_label","location"],extra=["tenure_years","performance"])
-    races=[r for r in ["Black","Hispanic/Latino","Asian","Other / Multiracial"] if r in set(df.race_ethnicity)]
-    for r in races:
-        X[f"race::{r}"]=(df.race_ethnicity==r).astype(float).values
-    y=np.log(df.base_salary.values)
-    if len(df)>=2:
-        ols=LinearRegression().fit(X,y); cols=list(X.columns)
-    else:
-        ols=None; cols=list(X.columns)
-    white=df[df.race_ethnicity=="White"]
-    white_med=_med(white.base_salary) if len(white) else _med(df.base_salary)
-    rows=[]
-    for r in ["White"]+races:
-        g=df[df.race_ethnicity==r]; med=_med(g.base_salary)
-        raw=(1-med/white_med)*100 if r!="White" and white_med else 0.0
-        leftover=float(-ols.coef_[cols.index(f"race::{r}")]*100) if r!="White" and ols is not None else 0.0
+    time in the job, performance. Every group's figure — White included —
+    is measured against the company as a whole (all staff), never against
+    one group picked as the yardstick. Returns a dict of DataFrames and
+    figures for Page 3."""
+    out = {}
+    groups = _race_groups_present(df)
+    leftover = _race_leftover_vs_whole(df)
+    all_med = _med(df.base_salary)
+    rows = []
+    for r in groups:
+        g = df[df.race_ethnicity == r]; med = _med(g.base_salary)
+        raw = (1 - med / all_med) * 100 if all_med else 0.0
         rows.append(dict(group=r, n=int(len(g)), median_base=med,
-                         raw_gap_pct=round(raw,1), leftover_gap_pct=round(leftover,1),
-                         shown=bool(len(g)>=RACE_MIN_GROUP)))
-    out["by_group"]=pd.DataFrame(rows)
-    # Group-by-group flags: same kind of job at the same level, middle pay of
-    # the group vs middle pay of White staff in that same job and level,
-    # flagged at 5% or more, only where both sides have at least 8 people.
-    flags=[]
-    for (fam,lv),g in df.groupby(["family","level"]):
-        w=g[g.race_ethnicity=="White"]
-        if len(w)<RACE_MIN_CELL: continue
-        wmed=float(w.base_salary.median())
-        for r in races:
-            sub=g[g.race_ethnicity==r]
-            if len(sub)>=RACE_MIN_CELL:
-                gap=(1-float(sub.base_salary.median())/wmed)*100
-                if gap>=5:
-                    flags.append(dict(family=fam, level=int(lv), group=r, n_group=int(len(sub)),
-                                      n_white=int(len(w)), gap_pct=round(float(gap),1)))
-    out["flagged"]=pd.DataFrame(flags) if flags else pd.DataFrame(
-        columns=["family","level","group","n_group","n_white","gap_pct"])
-    # One closer look: women, split by race — leftover gap for each group of
-    # women vs White men, from one check with a dummy for each combined group.
-    X2=_design(df,["family","level_label","location"],extra=["tenure_years","performance"])
-    combos={}
-    for r in ["White"]+races:
-        key=f"Female::{r}"
-        X2[key]=((df.gender=="Female")&(df.race_ethnicity==r)).astype(float).values
-        combos[key]=int(((df.gender=="Female")&(df.race_ethnicity==r)).sum())
-    ols2=LinearRegression().fit(X2,y); cols2=list(X2.columns)
-    wrows=[]
-    for r in ["White"]+races:
-        key=f"Female::{r}"; n=combos[key]
+                         raw_gap_pct=round(float(raw), 1),
+                         leftover_gap_pct=round(float(leftover.get(r, 0.0)), 1),
+                         shown=bool(len(g) >= RACE_MIN_GROUP)))
+    out["by_group"] = pd.DataFrame(rows, columns=[
+        "group", "n", "median_base", "raw_gap_pct", "leftover_gap_pct", "shown"])
+    # Group-by-group flags: same kind of job at the same level, middle pay
+    # of the group compared with the middle pay of EVERYONE in that same
+    # job and level (the whole cell, White included as one of its groups),
+    # flagged where that gap, as shown (one decimal), is 5% or bigger —
+    # so the flagged list, the picture and the export always count the
+    # same groups — only where the group and the rest of the cell each
+    # have at least 8 people.
+    flags = []
+    for (fam, lv), g in df.groupby(["family", "level"]):
+        cell_med = float(g.base_salary.median())
+        for r in groups:
+            sub = g[g.race_ethnicity == r]
+            if len(sub) >= RACE_MIN_CELL and len(g) - len(sub) >= RACE_MIN_CELL:
+                gap = (1 - float(sub.base_salary.median()) / cell_med) * 100
+                if round(float(gap), 1) >= 5:
+                    flags.append(dict(family=fam, level=int(lv), group=r,
+                                      n_group=int(len(sub)), n_everyone=int(len(g)),
+                                      gap_pct=round(float(gap), 1)))
+    out["flagged"] = pd.DataFrame(flags) if flags else pd.DataFrame(
+        columns=["family", "level", "group", "n_group", "n_everyone", "gap_pct"])
+    # Women split by race: each group of women measured against women as
+    # a whole, White women included as one of the groups.
+    women = df[df.gender == "Female"]
+    w_left = _race_leftover_vs_whole(women)
+    wrows = []
+    for r in _race_groups_present(women):
+        n = int((women.race_ethnicity == r).sum())
         wrows.append(dict(group=f"Women — {r}", n=n,
-                          leftover_gap_pct=round(float(-ols2.coef_[cols2.index(key)]*100),1),
-                          shown=bool(n>=RACE_MIN_GROUP)))
-    out["women_by_race"]=pd.DataFrame(wrows)
-    out["min_cell"]=RACE_MIN_CELL; out["min_group"]=RACE_MIN_GROUP
+                          leftover_gap_pct=round(float(w_left.get(r, 0.0)), 1),
+                          shown=bool(n >= RACE_MIN_GROUP)))
+    out["women_by_race"] = pd.DataFrame(wrows, columns=[
+        "group", "n", "leftover_gap_pct", "shown"])
+    out["min_cell"] = RACE_MIN_CELL; out["min_group"] = RACE_MIN_GROUP
     return out
 
 def build_fix_list(df, M):
@@ -557,39 +599,25 @@ def race_audit_by_population(df):
     women only, and men only — for the Fair Pay page's combined race chart.
     One consistent method for all three views: the identical fair-reasons
     check as race_audit (kind of job, level, location, time in the job,
-    performance held equal), run inside the selected population, with that
-    population's White staff — its largest group — as the comparison.
-    The 'All staff' view therefore matches race_audit's by_group figures.
-    A group with fewer than RACE_MIN_GROUP people in the population is
-    marked shown=False: too few people to judge, so no number is quoted."""
+    performance held equal), run inside the selected population, with every
+    group — White included — measured against that population as a whole
+    (all staff / women as a whole / men as a whole). The 'All staff' view
+    therefore matches race_audit's by_group figures. A group with fewer
+    than RACE_MIN_GROUP people in the population is marked shown=False:
+    too few people to judge, so no number is quoted."""
     views = [("All staff", df),
              ("Women", df[df.gender == "Female"]),
              ("Men", df[df.gender == "Male"])]
-    races = [r for r in ["Black", "Hispanic/Latino", "Asian", "Other / Multiracial"]
-             if r in set(df.race_ethnicity)]
     rows = []
     for view, sub in views:
-        if len(sub) < 2:
-            # Nobody (or one person) in this population: no check can run —
-            # every group is simply too small to show.
-            for r in ["White"] + races:
-                g = sub[sub.race_ethnicity == r]
-                rows.append(dict(view=view, group=r, n=int(len(g)),
-                                 leftover_gap_pct=0.0, shown=False))
-            continue
-        X = _design(sub, ["family", "level_label", "location"],
-                    extra=["tenure_years", "performance"])
-        for r in races:
-            X[f"race::{r}"] = (sub.race_ethnicity == r).astype(float).values
-        y = np.log(sub.base_salary.values)
-        ols = LinearRegression().fit(X, y); cols = list(X.columns)
-        for r in ["White"] + races:
-            g = sub[sub.race_ethnicity == r]
-            leftover = 0.0 if r == "White" else float(-ols.coef_[cols.index(f"race::{r}")] * 100)
-            rows.append(dict(view=view, group=r, n=int(len(g)),
-                             leftover_gap_pct=round(leftover, 1),
-                             shown=bool(len(g) >= RACE_MIN_GROUP)))
-    return pd.DataFrame(rows)
+        leftover = _race_leftover_vs_whole(sub)
+        for r in _race_groups_present(sub):
+            n = int((sub.race_ethnicity == r).sum())
+            rows.append(dict(view=view, group=r, n=n,
+                             leftover_gap_pct=round(float(leftover.get(r, 0.0)), 1),
+                             shown=bool(n >= RACE_MIN_GROUP)))
+    return pd.DataFrame(rows, columns=["view", "group", "n",
+                                       "leftover_gap_pct", "shown"])
 
 # Made-up market figures for the demo (Page 5). Real survey data is not free,
 # so these are invented factors per kind of job, applied to Northbridge's own
@@ -635,9 +663,13 @@ STAFF_LIST_COLUMNS = ["employee_id", "name", "family", "level", "location",
 
 # The columns the check cannot run without. Everything else has a stated
 # fallback inside prepare_staff_list.
+# Performance is NOT required (Dec 10 review): a file with no
+# Performance column still runs, with performance simply not held
+# equal (see _fair_controls); the frame is marked
+# attrs['performance_in_file'] so the page can say so in plain words.
 STAFF_LIST_REQUIRED = ["employee_id", "family", "level", "location",
                        "base_salary", "gender", "race_ethnicity",
-                       "tenure_years", "performance"]
+                       "tenure_years"]
 
 # Friendly header spellings a real file might use, folded onto the engine's
 # column names (compared lower-cased, spaces and underscores ignored).
@@ -720,15 +752,29 @@ def prepare_staff_list(raw, load_factor=LOAD_FACTOR):
         if c not in d.columns:
             d[c] = 0.0
     num_cols = ["level", "base_salary", "bonus", "equity_grant_value", "overtime",
-                "tenure_years", "performance"]
+                "tenure_years"]
     for c in num_cols:
         d[c] = pd.to_numeric(d[c], errors="coerce")
-    d = d.dropna(subset=["level", "base_salary", "tenure_years", "performance"])
+    # Performance: optional. Present with usable numbers -> those
+    # ratings (the new ones, from the company's own merit cycle) are
+    # held equal; a blank rating takes the middle rating in the file
+    # so the person stays in the check. Absent, or no usable numbers
+    # at all -> performance is not held equal, and the frame says so.
+    performance_in_file = False
+    if "performance" in d.columns:
+        d["performance"] = pd.to_numeric(d["performance"], errors="coerce")
+        if d["performance"].notna().any():
+            performance_in_file = True
+            d["performance"] = d["performance"].fillna(d["performance"].median())
+    if not performance_in_file:
+        d["performance"] = float("nan")
+    d = d.dropna(subset=["level", "base_salary", "tenure_years"])
     if not len(d):
         return None, ("That file has the right columns, but no rows the check can use — "
-                      "the pay, level, time-in-job and performance columns need to be numbers. Nothing was loaded.")
+                      "the pay, level and time-in-job columns need to be numbers. Nothing was loaded.")
     d["level"] = d["level"].astype(int).clip(1, 8)
-    d["performance"] = d["performance"].astype(int).clip(1, 5)
+    if performance_in_file:
+        d["performance"] = d["performance"].astype(int).clip(1, 5)
     d["level_label"] = "L" + d["level"].astype(str)
     d["gender"] = d["gender"].astype(str).str.strip().map(
         lambda g: _GENDER_WORDS.get(g.lower(), g))
@@ -769,6 +815,7 @@ def prepare_staff_list(raw, load_factor=LOAD_FACTOR):
     d["fully_loaded"] = d.total_rewards * load_factor
     out = d.reset_index(drop=True)
     out.attrs["bands_from_file"] = bands_from_file
+    out.attrs["performance_in_file"] = performance_in_file
     return out, None
 
 # Plain readiness lines for the places Northbridge employs people (Page 10).
