@@ -638,12 +638,40 @@ def _load_quarter(name, quarters):
     st.session_state.pop("perf_pct_edits", None)
     st.session_state.pop("perf_edits_basis", None)
 
+def _annual_overview(year, year_quarters):
+    """One year looked at as a whole: each saved quarter's headline
+    figures in quarter order, then the change from the first saved
+    quarter of the year to the last. Read from the saved headline
+    figures only — it never replaces the staff list on screen;
+    clicking a quarter is still how a quarter is loaded."""
+    st.markdown(f"**{year} as a whole**")
+    def _move(a, b):
+        d = b - a
+        if abs(d) < 0.05:
+            return "unchanged"
+        return f"{'down' if d < 0 else 'up'} {abs(d):.1f} points"
+    _with_figures = []
+    for q in year_quarters:
+        h = q.get("headlines")
+        if not h:
+            st.markdown(f"- **{q['name']}** — the headline figures were not stored with this quarter; click the quarter itself to look at it.")
+            continue
+        _with_figures.append(q)
+        st.markdown(f"- **{q['name']}** — {int(h['people']):,} people; starting gap {float(h['starting_gap_pct']):.1f}%; gap left after fair reasons {float(h['leftover_gap_pct']):.1f}%; flagged groups (leftover gap 5% or bigger): {int(h['flagged_groups'])}; cost to fix {fmt(float(h['fix_cost']))}.")
+    if len(_with_figures) > 1:
+        _first, _last = _with_figures[0], _with_figures[-1]
+        _a, _b = _first["headlines"], _last["headlines"]
+        st.write(f"**Change across {year}, {_first['name']} to {_last['name']}:** starting gap {float(_a['starting_gap_pct']):.1f}% → {float(_b['starting_gap_pct']):.1f}% ({_move(float(_a['starting_gap_pct']), float(_b['starting_gap_pct']))}); gap left after fair reasons {float(_a['leftover_gap_pct']):.1f}% → {float(_b['leftover_gap_pct']):.1f}% ({_move(float(_a['leftover_gap_pct']), float(_b['leftover_gap_pct']))}); flagged groups {int(_a['flagged_groups'])} → {int(_b['flagged_groups'])}; cost to fix {fmt(float(_a['fix_cost']))} → {fmt(float(_b['fix_cost']))}.")
+
 def _saved_quarters_section():
     """Page 1's saved-quarters section, inside 'Put your numbers in':
     the quarters saved in the cloud, each one a button that loads it
-    for a quarterly review, and — while a file is on screen — saving
-    that file as a quarter. With saving not switched on, one plain
-    line stands where the section would be."""
+    for a quarterly review, a whole year looked at together, and —
+    while a file the visitor brought is on screen — saving that file
+    as a quarter. Nothing is saved on its own: saving happens only
+    on the save click, and the built-in company is never offered for
+    saving. With saving not switched on, one plain line stands where
+    the section would be."""
     st.markdown("#### Saved quarters")
     token, _repo = _data_repo_config()
     if not token:
@@ -654,9 +682,9 @@ def _saved_quarters_section():
     except _QuarterStoreError:
         st.write("The saved quarters could not be reached just now — the app still works from the file on screen. Try again in a few minutes.")
         return
-    st.markdown("***Click a quarter to look at it — every page works itself out from that quarter's staff list.***")
-    if not quarters:
-        st.write("No quarters saved yet. Drop in a staff list above, then save it as a quarter below — next quarter, save that one too, and the app lines the two up side by side.")
+    st.write("To look at a quarter, first save a staff list as that quarter — saving happens only when you click save, and the saved quarter stays in the cloud, grouped under its year. After that, clicking the quarter loads it and every page works from that quarter's staff list. That is the quarterly review; a whole year can be looked at together as well.")
+    if quarters:
+        st.markdown("***Click a quarter to look at it — every page works itself out from that quarter's staff list — or click a year as a whole to see its quarters together.***")
     active = st.session_state.get("active_quarter")
     # Grouped by year, newest year first, quarters in order within
     # the year — a quarterly review reads down the years.
@@ -679,9 +707,20 @@ def _saved_quarters_section():
                     st.write("That quarter could not be loaded just now — the app still works from the file on screen. Try again in a few minutes.")
                 else:
                     st.rerun()
+        # The annual view: the whole year together, from the saved
+        # headline figures. It sits with its year and leaves the
+        # staff list on screen exactly as it is.
+        if year is not None:
+            if st.button(f"Look at {year} as a whole", key=f"quarter_year_{year}"):
+                st.session_state["annual_year"] = \
+                    None if st.session_state.get("annual_year") == year else year
+            if st.session_state.get("annual_year") == year:
+                _annual_overview(year, _years[year])
     if st.session_state.get("_quarter_saved_msg"):
         st.write(st.session_state.pop("_quarter_saved_msg"))
-    if _upload_is_active():
+    # Saving is offered only for a file the visitor brought — never
+    # for the built-in company — and only ever on the save click.
+    if _upload_is_active() and st.session_state.get("dataset") == "upload":
         st.markdown("**Save this file as a quarter**")
         _now = datetime.now()
         _prefill = f"{_now.year}-Q{(_now.month - 1) // 3 + 1}"
@@ -3682,7 +3721,7 @@ def page_overview():
     # upload has actually happened, never at the top of the page and
     # never before an upload.
     st.markdown("#### What this app is")
-    st.markdown("What the app does, in minutes where the work used to take a pay team weeks: it sets job levels and pay ranges, checks pay for fairness, checks job offers before they go out, looks ahead to how market pay is moving, and turns it all into a plan that company leaders can act on.")
+    st.markdown("What the app does, in minutes where the work used to take a pay team weeks: it sets job levels and pay ranges, checks pay for fairness, checks job offers before they go out, looks ahead to how market pay is moving, and turns it all into a plan that company leaders can act on, viewed quarter by quarter or year by year.")
     _put_your_numbers_in()
     # ONE how-it-works place (Melissa, Dec 10): the detail that used
     # to sit separately near the foot of the page — what the system
