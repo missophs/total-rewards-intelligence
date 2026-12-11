@@ -686,7 +686,7 @@ _STAFF_HEADER_ALIASES = {
     "lowendofrange": "band_min", "rangemin": "band_min",
     "middleofrange": "band_mid", "rangemid": "band_mid",
     "topofrange": "band_max", "rangemax": "band_max",
-    "teambudgetcode": "cost_center",
+    "teambudgetcode": "cost_center", "quarter": "quarter",
 }
 _GENDER_WORDS = {"female": "Female", "f": "Female", "woman": "Female", "women": "Female",
                  "male": "Male", "m": "Male", "man": "Male", "men": "Male",
@@ -768,6 +768,20 @@ def prepare_staff_list(raw, load_factor=LOAD_FACTOR):
             d["performance"] = d["performance"].fillna(d["performance"].median())
     if not performance_in_file:
         d["performance"] = float("nan")
+    # Quarter: optional, deciphered from the file itself (Dec 11 2026:
+    # "the app needs to be able to decipher quarters"). Values 1-4 or
+    # Q1-Q4, any case, spaces tolerated, normalize to 1-4; blanks and
+    # anything else stay blank and the person simply belongs to no
+    # quarter. The column never enters any calculation — it only says
+    # which quarter's rows a quarterly view reads.
+    if "quarter" in d.columns:
+        def _quarter_value(v):
+            m = _re.match(r"^Q?([1-4])(\.0)?$", str(v).strip().upper())
+            return int(m.group(1)) if m else None
+        d["quarter"] = pd.Series([_quarter_value(v) for v in d["quarter"]],
+                                 index=d.index, dtype=object)
+    else:
+        d["quarter"] = pd.Series([None] * len(d), index=d.index, dtype=object)
     d = d.dropna(subset=["level", "base_salary", "tenure_years"])
     if not len(d):
         return None, ("That file has the right columns, but no rows the check can use — "
@@ -816,6 +830,7 @@ def prepare_staff_list(raw, load_factor=LOAD_FACTOR):
     out = d.reset_index(drop=True)
     out.attrs["bands_from_file"] = bands_from_file
     out.attrs["performance_in_file"] = performance_in_file
+    out.attrs["quarter_in_file"] = bool(out["quarter"].notna().any())
     return out, None
 
 # Plain readiness lines for the places Northbridge employs people (Page 10).
