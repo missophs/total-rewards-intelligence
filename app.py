@@ -3,8 +3,13 @@ Built for Melissa Weiss's demo portfolio. All data is synthetic.
 AI runs locally/deterministically (sklearn/numpy/pandas) — no paid APIs, no LLM keys.
 The system flags and drafts; a human always approves. AI never changes anyone's pay.
 """
+import base64
 import hashlib
+import io
 import json
+import re
+import urllib.error
+import urllib.request
 import numpy as np, pandas as pd, streamlit as st
 import streamlit.components.v1 as components
 from datetime import datetime
@@ -378,6 +383,8 @@ def _load_staff_file(up):
     st.session_state["upload_bundle"] = bundle
     st.session_state["dataset"] = "upload"
     st.session_state["active_upload_id"] = _ident
+    st.session_state.pop("active_quarter", None)
+    st.session_state.pop("yoy_snapshot", None)
     # A file has just been activated, so any earlier 'went back to the
     # example' deactivation is spent — it named a previous file.
     st.session_state.pop("deactivated_upload_id", None)
@@ -429,6 +436,8 @@ def _back_to_example():
     if _deact is not None:
         st.session_state["deactivated_upload_id"] = _deact
     st.session_state["dataset"] = "example"
+    st.session_state.pop("active_quarter", None)
+    st.session_state.pop("yoy_snapshot", None)
     st.session_state["chat_history"] = []
     st.session_state["offer_checks"] = []
     st.session_state["_last_check_keys"] = {}
@@ -439,6 +448,274 @@ def _back_to_example():
     # next upload's 'What changed' block compares against the example.
     st.session_state["last_snapshot"] = _snap("the built-in company", EXAMPLE_M)
     st.session_state["prev_snapshot"] = None
+
+# --- SAVED QUARTERS (cloud saving) -----------------------------------------
+# Melissa, Dec 11 2026: quarters for quarterly review, and everything
+# saves in the cloud. Saved quarters live in a SEPARATE PRIVATE GitHub
+# repository (missophs/pay-equity-data) reached through the GitHub
+# Contents API — this app's code repository is public, so the access
+# token comes only from Streamlit secrets (data_repo_token, with an
+# optional data_repo naming a different private repository). The token
+# is never written into the code, never logged and never shown. With
+# no token set, saving is simply not switched on and the app runs
+# exactly as before. Each quarter is two files in that repository:
+# quarters/<name>.csv (the staff list) and quarters/<name>.json (the
+# saved date and headline figures, so a quarter can be lined up
+# against the one before it without loading both files). There is no
+# delete: a saved quarter stays saved; saving over a name asks first.
+_QUARTER_NAME_OK = re.compile(r"^\d{4}-Q[1-4]$")
+
+def _quarter_year(name):
+    """(year, quarter) for a name like 2026-Q1, else None. Quarters
+    are organized by year and quarter, and the quarter before
+    2026-Q1 is 2025-Q4 — sorting by (year, quarter) crosses the
+    year boundary correctly."""
+    m = re.match(r"^(\d{4})-Q([1-4])$", str(name))
+    return (int(m.group(1)), int(m.group(2))) if m else None
+
+def _quarter_sort_key(name):
+    yq = _quarter_year(name)
+    return (0, yq[0], yq[1], "") if yq else (1, 0, 0, str(name))
+
+class _QuarterStoreError(Exception):
+    """The saved quarters could not be reached — shown as one plain
+    sentence, never as an error box, and the app carries on."""
+
+def _data_repo_config():
+    """(token, repository) from Streamlit secrets; token is None when
+    saving has not been switched on."""
+    try:
+        token = st.secrets.get("data_repo_token")
+        repo = st.secrets.get("data_repo") or "missophs/pay-equity-data"
+    except Exception:
+        return None, "missophs/pay-equity-data"
+    return (str(token) if token else None), str(repo)
+
+def _gh_call(method, path, payload=None):
+    """One GitHub Contents API call. Returns (status, parsed JSON or
+    None). A missing file or folder comes back as 404 for the caller
+    to read plainly; a network failure raises _QuarterStoreError."""
+    token, repo = _data_repo_config()
+    url = f"https://api.github.com/repos/{repo}/contents/{path}"
+    data = json.dumps(payload).encode("utf-8") if payload is not None else None
+    req = urllib.request.Request(url, data=data, method=method, headers={
+        "Authorization": f"Bearer {token}",
+        "Accept": "application/vnd.github+json",
+        "X-GitHub-Api-Version": "2022-11-28",
+        "Content-Type": "application/json",
+    })
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            body = resp.read().decode("utf-8")
+            return resp.status, (json.loads(body) if body else None)
+    except urllib.error.HTTPError as e:
+        if e.code == 404:
+            return 404, None
+        raise _QuarterStoreError(str(e.code))
+    except Exception:
+        raise _QuarterStoreError("unreachable")
+
+def _gh_read_file(path):
+    """A stored file's text, or None when it is not there."""
+    status, body = _gh_call("GET", path)
+    if status == 404 or not body:
+        return None
+    return base64.b64decode(body.get("content", "")).decode("utf-8")
+
+def _gh_write_file(path, text, message):
+    """Create or replace one stored file (the current version's sha
+    goes with a replacement, as the API requires)."""
+    status, body = _gh_call("GET", path)
+    payload = {"message": message,
+               "content": base64.b64encode(text.encode("utf-8")).decode("ascii")}
+    if status != 404 and body and body.get("sha"):
+        payload["sha"] = body["sha"]
+    _gh_call("PUT", path, payload)
+
+def _list_saved_quarters():
+    """Every saved quarter, oldest name first: [{name, saved,
+    headlines}] — headlines from the JSON sidecar, or None for a
+    quarter saved without one. Cached for the visit; saving a quarter
+    clears the cache so the list re-reads."""
+    cached = st.session_state.get("_quarters_cache")
+    if cached is not None:
+        return cached
+    status, body = _gh_call("GET", "quarters")
+    quarters = {}
+    if status != 404 and body:
+        for entry in body:
+            fname = entry.get("name", "")
+            if fname.endswith(".csv"):
+                quarters.setdefault(fname[:-4], {"name": fname[:-4],
+                                                 "saved": None, "headlines": None})
+            elif fname.endswith(".json"):
+                name = fname[:-5]
+                q = quarters.setdefault(name, {"name": name, "saved": None,
+                                               "headlines": None})
+                try:
+                    sidecar = json.loads(_gh_read_file(f"quarters/{fname}") or "{}")
+                    q["saved"] = sidecar.get("saved")
+                    q["headlines"] = sidecar.get("headlines")
+                except Exception:
+                    pass
+    out = [quarters[k] for k in sorted(quarters, key=_quarter_sort_key)]
+    st.session_state["_quarters_cache"] = out
+    return out
+
+def _quarter_headlines(m):
+    return {"people": int(m["headcount"]),
+            "starting_gap_pct": float(m["raw_gap_pct"]),
+            "leftover_gap_pct": float(m["adjusted_gap_pct"]),
+            "flagged_groups": int(len(m["triage"])),
+            "fix_cost": float(m["cost_to_fix"])}
+
+def _save_quarter(name):
+    """Save the file on screen as quarter `name`: the staff list as
+    CSV plus the sidecar with today's date and the headline figures
+    worked out at save time."""
+    _b = st.session_state["upload_bundle"]
+    csv_text = example_staff_list(_b["df"]).to_csv(index=False)
+    sidecar = {"name": name, "saved": datetime.now().strftime("%Y-%m-%d"),
+               "headlines": _quarter_headlines(_b["M"])}
+    _gh_write_file(f"quarters/{name}.csv", csv_text, f"Save quarter {name}")
+    _gh_write_file(f"quarters/{name}.json", json.dumps(sidecar, indent=2),
+                   f"Save quarter {name} headlines")
+    st.session_state.pop("_quarters_cache", None)
+
+def _load_quarter(name, quarters):
+    """Make saved quarter `name` the working dataset, exactly like an
+    upload: every page recalculates from it, and the chat, the
+    working record and any hand-edited raise percentages start fresh.
+    The what-changed comparison lines it up against the previous
+    saved quarter (by name order) using that quarter's saved headline
+    figures."""
+    csv_text = _gh_read_file(f"quarters/{name}.csv")
+    if csv_text is None:
+        raise _QuarterStoreError("missing")
+    prepared, err = prepare_staff_list(pd.read_csv(io.StringIO(csv_text)))
+    if err:
+        raise _QuarterStoreError("unreadable")
+    _m = compute_metrics(prepared)
+    st.session_state["upload_bundle"] = {
+        "df": prepared, "name": f"Saved quarter {name}", "M": _m,
+        "race": race_audit(prepared),
+        "racepop": race_audit_by_population(prepared),
+        "fixlist": build_fix_list(prepared, _m),
+        "bands_from_file": bool(prepared.attrs.get("bands_from_file", True))}
+    st.session_state["dataset"] = "upload"
+    st.session_state["active_upload_id"] = ("quarter", name)
+    st.session_state["active_quarter"] = name
+    st.session_state.pop("deactivated_upload_id", None)
+    st.session_state.pop("upload_error", None)
+    names = [q["name"] for q in quarters]
+    def _sidecar_snap(q):
+        h = q.get("headlines") if q else None
+        if not h:
+            return None
+        return {"name": q["name"], "raw": float(h["starting_gap_pct"]),
+                "adjusted": float(h["leftover_gap_pct"]),
+                "flagged": int(h["flagged_groups"]),
+                "fix": float(h["fix_cost"])}
+    prev = None
+    if name in names and names.index(name) > 0:
+        prev = _sidecar_snap(quarters[names.index(name) - 1])
+    st.session_state["prev_snapshot"] = prev
+    # Same quarter last year (2026-Q1 against 2025-Q1), when that
+    # quarter is saved too — shown in the what-changed area; when it
+    # is not saved, nothing is shown for it at all.
+    yoy = None
+    yq = _quarter_year(name)
+    if yq:
+        last_year = f"{yq[0] - 1}-Q{yq[1]}"
+        yoy = _sidecar_snap(next((q for q in quarters
+                                  if q["name"] == last_year), None))
+    st.session_state["yoy_snapshot"] = yoy
+    st.session_state["last_snapshot"] = _snap(f"Saved quarter {name}", _m)
+    st.session_state["chat_history"] = []
+    st.session_state["offer_checks"] = []
+    st.session_state["_last_check_keys"] = {}
+    st.session_state.pop("_offer_log_baseline", None)
+    st.session_state.pop("perf_pct_edits", None)
+    st.session_state.pop("perf_edits_basis", None)
+
+def _saved_quarters_section():
+    """Page 1's saved-quarters section, inside 'Put your numbers in':
+    the quarters saved in the cloud, each one a button that loads it
+    for a quarterly review, and — while a file is on screen — saving
+    that file as a quarter. With saving not switched on, one plain
+    line stands where the section would be."""
+    st.markdown("#### Saved quarters")
+    token, _repo = _data_repo_config()
+    if not token:
+        st.write("Saving quarters is not switched on yet — each file works for this visit only.")
+        return
+    try:
+        quarters = _list_saved_quarters()
+    except _QuarterStoreError:
+        st.write("The saved quarters could not be reached just now — the app still works from the file on screen. Try again in a few minutes.")
+        return
+    st.markdown("***Click a quarter to look at it — every page works itself out from that quarter's staff list.***")
+    if not quarters:
+        st.write("No quarters saved yet. Drop in a staff list above, then save it as a quarter below — next quarter, save that one too, and the app lines the two up side by side.")
+    active = st.session_state.get("active_quarter")
+    # Grouped by year, newest year first, quarters in order within
+    # the year — a quarterly review reads down the years.
+    _years = {}
+    for q in quarters:
+        yq = _quarter_year(q["name"])
+        _years.setdefault(yq[0] if yq else None, []).append(q)
+    for year in sorted((y for y in _years if y is not None), reverse=True) + \
+            ([None] if None in _years else []):
+        if year is not None:
+            st.markdown(f"**{year}**")
+        for q in _years[year]:
+            label = q["name"] + (f" — saved {q['saved']}" if q.get("saved") else "")
+            if q["name"] == active and _upload_is_active():
+                st.write(f"**{label} — on screen now.**")
+            elif st.button(f"Look at {label}", key=f"quarter_load_{q['name']}"):
+                try:
+                    _load_quarter(q["name"], quarters)
+                except _QuarterStoreError:
+                    st.write("That quarter could not be loaded just now — the app still works from the file on screen. Try again in a few minutes.")
+                else:
+                    st.rerun()
+    if st.session_state.get("_quarter_saved_msg"):
+        st.write(st.session_state.pop("_quarter_saved_msg"))
+    if _upload_is_active():
+        st.markdown("**Save this file as a quarter**")
+        _now = datetime.now()
+        _prefill = f"{_now.year}-Q{(_now.month - 1) // 3 + 1}"
+        if "quarter_name" not in st.session_state:
+            st.session_state["quarter_name"] = _prefill
+        st.text_input("Year and quarter", key="quarter_name",
+                      help="Year, dash, Q, quarter number — like 2026-Q1. Change the year or the quarter to save under a different one.")
+        _name = str(st.session_state.get("quarter_name") or "").strip()
+        _existing = {q["name"] for q in quarters}
+        if st.session_state.get("_quarter_replace_confirm") == _name and _name:
+            st.write(f"**{_name} is already saved. Saving again replaces the staff list and figures stored under that name.**")
+            if st.button(f"Yes, replace {_name}", key="quarter_replace_btn"):
+                try:
+                    _save_quarter(_name)
+                except _QuarterStoreError:
+                    st.write("That quarter could not be saved just now — nothing was changed. Try again in a few minutes.")
+                else:
+                    st.session_state.pop("_quarter_replace_confirm", None)
+                    st.session_state["_quarter_saved_msg"] = f"**Saved. {_name} now holds the file on screen.**"
+                    st.rerun()
+        elif st.button("Save this file as a quarter", key="quarter_save_btn"):
+            if not _QUARTER_NAME_OK.match(_name):
+                st.write("That name cannot be used — a year, a dash, Q and the quarter number, like 2026-Q1. Nothing was saved.")
+            elif _name in _existing:
+                st.session_state["_quarter_replace_confirm"] = _name
+                st.rerun()
+            else:
+                try:
+                    _save_quarter(_name)
+                except _QuarterStoreError:
+                    st.write("That quarter could not be saved just now — nothing was changed. Try again in a few minutes.")
+                else:
+                    st.session_state["_quarter_saved_msg"] = f"**Saved as {_name}. It is in the list above, ready for the quarterly review.**"
+                    st.rerun()
 
 def _upload_is_active():
     """True only while an uploaded staff list is the ACTIVE working
@@ -3285,6 +3562,7 @@ def _put_your_numbers_in():
     if (not DATA_SOURCE_NAME and _ident_now is not None
             and _ident_now == st.session_state.get("deactivated_upload_id")):
         st.caption("Showing the built-in company. To work from a file again, drop in a different one, or take that file out of the box and drop it back in.")
+    _saved_quarters_section()
     # The panel is an OUTPUT of the uploaded dataset being ACTIVE, so
     # its gate is the active-dataset state itself (_upload_is_active),
     # read fresh here — not the run's opening snapshot. After 'Back to
@@ -3348,21 +3626,37 @@ def _what_changed_block():
     then vs now, with the direction in plain words. On the first upload
     there is nothing before it, so the block says where the changes
     will show up instead."""
-    st.markdown("#### What changed since the last file")
+    _active_q = st.session_state.get("active_quarter")
     _prev = st.session_state.get("prev_snapshot")
-    if not _prev:
-        st.write("Load another file later and this is where the changes show up — this file lined up against the last one: the starting gap, the leftover gap, the flagged groups and the fix cost. That turns a one-off check into a standing one.")
-        return
+    if _active_q:
+        st.markdown(f"#### What changed since the quarter before — {_active_q} lined up against the saved quarter before it" if _prev else "#### What changed since the quarter before")
+        if not _prev:
+            st.write(f"{_active_q} is the earliest saved quarter, so there is no earlier quarter to line it up against yet. Save the next quarter and this is where the two are compared: the starting gap, the leftover gap, the flagged groups and the fix cost.")
+            return
+    else:
+        st.markdown("#### What changed since the last file")
+        if not _prev:
+            st.write("Load another file later and this is where the changes show up — this file lined up against the last one: the starting gap, the leftover gap, the flagged groups and the fix cost. That turns a one-off check into a standing one.")
+            return
     def _move(a, b, unit=""):
         d = b - a
         if abs(d) < 0.05:
             return "unchanged"
         return f"{'down' if d < 0 else 'up'} {abs(d):.1f}{unit}"
-    st.write(f"Compared with **{_prev['name']}**, the dataset on screen before this one:")
-    st.markdown(f"- **Starting gap:** {_prev['raw']:.1f}% → **{M['raw_gap_pct']:.1f}%** ({_move(_prev['raw'], M['raw_gap_pct'], ' points')}).")
-    st.markdown(f"- **Gap left after fair reasons:** {_prev['adjusted']:.1f}% → **{M['adjusted_gap_pct']:.1f}%** ({_move(_prev['adjusted'], M['adjusted_gap_pct'], ' points')}) — the leftover gap moved from {_prev['adjusted']:.1f}% to {M['adjusted_gap_pct']:.1f}%.")
-    st.markdown(f"- **Groups where the leftover pay gap is 5% or bigger:** {_prev['flagged']} → **{len(M['triage'])}**.")
-    st.markdown(f"- **Cost to fix:** {fmt(_prev['fix'])} → **{fmt(M['cost_to_fix'])}**.")
+    def _lines(p):
+        st.markdown(f"- **Starting gap:** {p['raw']:.1f}% → **{M['raw_gap_pct']:.1f}%** ({_move(p['raw'], M['raw_gap_pct'], ' points')}).")
+        st.markdown(f"- **Gap left after fair reasons:** {p['adjusted']:.1f}% → **{M['adjusted_gap_pct']:.1f}%** ({_move(p['adjusted'], M['adjusted_gap_pct'], ' points')}) — the leftover gap moved from {p['adjusted']:.1f}% to {M['adjusted_gap_pct']:.1f}%.")
+        st.markdown(f"- **Groups where the leftover pay gap is 5% or bigger:** {p['flagged']} → **{len(M['triage'])}**.")
+        st.markdown(f"- **Cost to fix:** {fmt(p['fix'])} → **{fmt(M['cost_to_fix'])}**.")
+    if _active_q:
+        st.write(f"**{_active_q}** lined up against **{_prev['name']}**, the saved quarter before it:")
+    else:
+        st.write(f"Compared with **{_prev['name']}**, the dataset on screen before this one:")
+    _lines(_prev)
+    _yoy = st.session_state.get("yoy_snapshot") if _active_q else None
+    if _yoy:
+        st.write(f"**Same quarter last year — {_active_q} lined up against {_yoy['name']}:**")
+        _lines(_yoy)
 
 def page_overview():
     # PAGE 1 FLOW (the holistic reframe + the input amendments): this
