@@ -376,6 +376,14 @@ def _clear_dataset_leftovers():
     st.session_state.pop("perf_pct_edits", None)
     st.session_state.pop("perf_edits_basis", None)
 
+def _reset_bundle_cache(key, bundle):
+    """Start the per-view cache for one dataset: the whole-year bundle
+    just computed is kept under (dataset, None), so Whole year and
+    every quarter already looked at come back without recomputing.
+    A different file (or saved year) starts its own cache."""
+    st.session_state["_bundle_cache"] = {(key, None): bundle}
+    st.session_state["_snap_cache"] = {}
+
 def _set_quarter_view(q):
     """Look at one quarter of the file on screen, or the whole year
     (q=None). The app deciphers quarters from the file's own Quarter
@@ -385,8 +393,15 @@ def _set_quarter_view(q):
     the quarter before it in the same file."""
     _b = st.session_state["upload_bundle"]
     _full = _b["full_df"]
-    _frame = _full if q is None else _full[_full["quarter"] == q]
-    _new = _bundle_for(_frame, _b["name"], full=_full)
+    _key = st.session_state.get("active_upload_id")
+    _cache = st.session_state.setdefault("_bundle_cache", {})
+    _snaps = st.session_state.setdefault("_snap_cache", {})
+    _cached = _cache.get((_key, q))
+    if _cached is None:
+        _frame = _full if q is None else _full[_full["quarter"] == q]
+        _cached = _bundle_for(_frame, _b["name"], full=_full)
+        _cache[(_key, q)] = _cached
+    _new = dict(_cached)
     _new["prev_snapshot"] = _b.get("prev_snapshot")
     _new["yoy_snapshot"] = _b.get("yoy_snapshot")
     st.session_state["upload_bundle"] = _new
@@ -396,12 +411,19 @@ def _set_quarter_view(q):
         st.session_state["yoy_snapshot"] = _new["yoy_snapshot"]
     else:
         _year = _quarter_view_year()
+        _snaps[(_key, q)] = _snap(f"{_year}-Q{q}", _new["M"])
         _present = _quarters_in(_full)
         _earlier = [p for p in _present if p < q]
         if _earlier:
             _p = _earlier[-1]
-            _pm = compute_metrics(_full[_full["quarter"] == _p])
-            st.session_state["prev_snapshot"] = _snap(f"{_year}-Q{_p}", _pm)
+            _prev = _snaps.get((_key, _p))
+            if _prev is None:
+                _pb = _cache.get((_key, _p))
+                _pm = _pb["M"] if _pb is not None else compute_metrics(
+                    _full[_full["quarter"] == _p])
+                _prev = _snap(f"{_year}-Q{_p}", _pm)
+                _snaps[(_key, _p)] = _prev
+            st.session_state["prev_snapshot"] = _prev
         else:
             st.session_state["prev_snapshot"] = None
         st.session_state["yoy_snapshot"] = None
@@ -452,6 +474,7 @@ def _load_staff_file(up):
     st.session_state["upload_bundle"] = bundle
     st.session_state["dataset"] = "upload"
     st.session_state["active_upload_id"] = _ident
+    _reset_bundle_cache(_ident, bundle)
     st.session_state.pop("active_quarter", None)
     st.session_state.pop("quarter_view", None)
     st.session_state.pop("yoy_snapshot", None)
@@ -671,7 +694,15 @@ def _save_year(name):
                    f"Save year {name}")
     _gh_write_file(f"quarters/{name}.json", json.dumps(sidecar, indent=2),
                    f"Save year {name} headlines")
-    st.session_state.pop("_quarters_cache", None)
+    # The saved-years list is cached for the visit; update that cache
+    # in place so the rerun after saving does not re-read GitHub.
+    _cached_list = st.session_state.get("_quarters_cache")
+    if _cached_list is not None:
+        _entry = {"name": name, "saved": sidecar["saved"],
+                  "headlines": sidecar["headlines"]}
+        _cached_list[:] = [q for q in _cached_list if q["name"] != name]
+        _cached_list.append(_entry)
+        _cached_list.sort(key=lambda q: _quarter_sort_key(q["name"]))
 
 def _load_saved(name, quarters):
     """Make a saved year (or a quarter an older build saved) the
@@ -694,6 +725,7 @@ def _load_saved(name, quarters):
     st.session_state["upload_bundle"] = bundle
     st.session_state["dataset"] = "upload"
     st.session_state["active_upload_id"] = ("saved", name)
+    _reset_bundle_cache(("saved", name), bundle)
     st.session_state["active_quarter"] = name
     st.session_state.pop("quarter_view", None)
     st.session_state.pop("deactivated_upload_id", None)
@@ -756,38 +788,17 @@ def _annual_overview(year, year_quarters):
 
 def _years_quarters_section():
     """Page 1's Years and quarters section, inside 'Put your numbers
-    in'. The rhythm is annual: saving is once a year, and quarters
-    are deciphered from the staff list's own Quarter column for
-    viewing. The picker looks at one quarter of the file on screen
-    or the whole year; the saved years sit grouped by year, each a
-    button that loads it; and while a file the visitor brought is
-    on screen, that file can be saved as its year. Nothing is saved
-    on its own, and the built-in company is never offered for
-    saving."""
+    in'. Order (Melissa, Dec 11): the heading and how it works, then
+    the ONE save control — 'Save this file' with its Year field —
+    then the saved years grouped by year, each a button that loads
+    it. The quarter picker is NOT here: it sits with the numbers it
+    changes, immediately above the Your-numbers panel (see
+    _quarter_picker). Saving is annual, offered only for a file the
+    visitor brought — never the built-in company — and only ever on
+    the save click; the whole year file is kept, whichever quarter
+    is on screen. Nothing is saved on its own."""
     st.markdown("#### Years and quarters")
     st.write("Look at results by year or by quarter. The app reads the quarter from the staff list itself — a Quarter column saying Q1, Q2, Q3 or Q4 beside each person. Save once a year and that year stays in the cloud, ready for everyone invited to open. Clicking a saved year loads it and every page works from it.")
-    # The quarter picker: quarters deciphered from the file on
-    # screen, only the quarters actually present offered.
-    _present = []
-    if _upload_is_active():
-        _present = _quarters_in(st.session_state["upload_bundle"]["full_df"])
-    if _present:
-        st.markdown("***Look at the whole year, or pick a quarter — every page works itself out from the people in that quarter.***")
-        _view = st.session_state.get("quarter_view")
-        _cols = st.columns(len(_present) + 1)
-        if _view is None:
-            _cols[0].markdown("**Whole year — on screen now.**")
-        elif _cols[0].button("Whole year", key="quarter_view_whole"):
-            _set_quarter_view(None)
-            st.rerun()
-        for _i, _q in enumerate(_present):
-            if _view == _q:
-                _cols[_i + 1].markdown(f"**Q{_q} — on screen now.**")
-            elif _cols[_i + 1].button(f"Q{_q}", key=f"quarter_view_{_q}"):
-                _set_quarter_view(_q)
-                st.rerun()
-    else:
-        st.write("Quarters appear when the staff list carries a Quarter column — then each quarter can be looked at on its own, and the whole year together as well.")
     token, _repo = _data_repo_config()
     if not token:
         st.write("Saving years and quarters is not switched on yet — each file works for this visit only.")
@@ -797,6 +808,42 @@ def _years_quarters_section():
     except _QuarterStoreError:
         st.write("The saved years and quarters could not be reached just now — the app still works from the file on screen. Try again in a few minutes.")
         return
+    if _upload_is_active() and st.session_state.get("dataset") == "upload":
+        if st.session_state.get("quarter_view"):
+            st.write("Saving keeps the whole year file, whichever quarter is on screen.")
+        if "quarter_name" not in st.session_state:
+            st.session_state["quarter_name"] = str(datetime.now().year)
+        st.text_input("Year", key="quarter_name",
+                      help="The year this staff list belongs to. Saving is once a year, and the saved year stays in the cloud for everyone invited to open.")
+        _name = str(st.session_state.get("quarter_name") or "").strip()
+        _existing = {q["name"] for q in quarters}
+        if st.session_state.get("_quarter_replace_confirm") == _name and _name:
+            st.write(f"**{_name} is already saved. Saving again replaces the staff list and figures stored under that year.**")
+            if st.button(f"Yes, replace {_name}", key="quarter_replace_btn"):
+                try:
+                    _save_year(_name)
+                except _QuarterStoreError:
+                    st.write("That could not be saved just now — nothing was changed. Try again in a few minutes.")
+                else:
+                    st.session_state.pop("_quarter_replace_confirm", None)
+                    st.session_state["_quarter_saved_msg"] = f"**Saved. {_name} now holds the file on screen.**"
+                    st.rerun()
+        elif st.button("Save this file", key="quarter_save_btn"):
+            if not _YEAR_NAME_OK.match(_name):
+                st.write("That name cannot be used — saving is by year, like 2026. Quarters are read from the file's Quarter column. Nothing was saved.")
+            elif _name in _existing:
+                st.session_state["_quarter_replace_confirm"] = _name
+                st.rerun()
+            else:
+                try:
+                    _save_year(_name)
+                except _QuarterStoreError:
+                    st.write("That could not be saved just now — nothing was changed. Try again in a few minutes.")
+                else:
+                    st.session_state["_quarter_saved_msg"] = f"**Saved as {_name}. It is in the list below, ready for everyone invited to open.**"
+                    st.rerun()
+    if st.session_state.get("_quarter_saved_msg"):
+        st.write(st.session_state.pop("_quarter_saved_msg"))
     if quarters:
         st.markdown("***Click a saved year to look at it — every page works itself out from that year's staff list.***")
     active = st.session_state.get("active_quarter")
@@ -834,47 +881,34 @@ def _years_quarters_section():
                     None if st.session_state.get("annual_year") == year else year
             if st.session_state.get("annual_year") == year:
                 _annual_overview(year, _year_quarters)
-    if st.session_state.get("_quarter_saved_msg"):
-        st.write(st.session_state.pop("_quarter_saved_msg"))
-    # Saving is annual, and offered only for a file the visitor
-    # brought — never for the built-in company — and only ever on
-    # the save click. The whole year file is kept, whichever
-    # quarter is on screen.
-    if _upload_is_active() and st.session_state.get("dataset") == "upload":
-        st.markdown("**Save this file**")
-        if st.session_state.get("quarter_view"):
-            st.write("Saving keeps the whole year file, whichever quarter is on screen.")
-        if "quarter_name" not in st.session_state:
-            st.session_state["quarter_name"] = str(datetime.now().year)
-        st.text_input("Year", key="quarter_name",
-                      help="The year this staff list belongs to. Saving is once a year, and the saved year stays in the cloud for everyone invited to open.")
-        _name = str(st.session_state.get("quarter_name") or "").strip()
-        _existing = {q["name"] for q in quarters}
-        if st.session_state.get("_quarter_replace_confirm") == _name and _name:
-            st.write(f"**{_name} is already saved. Saving again replaces the staff list and figures stored under that year.**")
-            if st.button(f"Yes, replace {_name}", key="quarter_replace_btn"):
-                try:
-                    _save_year(_name)
-                except _QuarterStoreError:
-                    st.write("That could not be saved just now — nothing was changed. Try again in a few minutes.")
-                else:
-                    st.session_state.pop("_quarter_replace_confirm", None)
-                    st.session_state["_quarter_saved_msg"] = f"**Saved. {_name} now holds the file on screen.**"
-                    st.rerun()
-        elif st.button("Save this file", key="quarter_save_btn"):
-            if not _YEAR_NAME_OK.match(_name):
-                st.write("That name cannot be used — saving is by year, like 2026. Quarters are read from the file's Quarter column. Nothing was saved.")
-            elif _name in _existing:
-                st.session_state["_quarter_replace_confirm"] = _name
-                st.rerun()
-            else:
-                try:
-                    _save_year(_name)
-                except _QuarterStoreError:
-                    st.write("That could not be saved just now — nothing was changed. Try again in a few minutes.")
-                else:
-                    st.session_state["_quarter_saved_msg"] = f"**Saved as {_name}. It is in the list above, ready for everyone invited to open.**"
-                    st.rerun()
+
+def _quarter_picker():
+    """The Whole year / Q1-Q4 picker, immediately above the
+    Your-numbers panel — with the numbers it changes, not separated
+    from them by the save controls (Melissa, Dec 11). Quarters are
+    deciphered from the file on screen; only quarters actually
+    present are offered. Buttons switch through a callback, so one
+    click is one run of the page."""
+    _present = []
+    if _upload_is_active():
+        _present = _quarters_in(st.session_state["upload_bundle"]["full_df"])
+    if not _present:
+        st.write("Quarters appear when the staff list carries a Quarter column — then each quarter can be looked at on its own, and the whole year together as well.")
+        return
+    st.markdown("***Look at the whole year, or pick a quarter — every page works itself out from the people in that quarter.***")
+    _view = st.session_state.get("quarter_view")
+    _cols = st.columns(len(_present) + 1)
+    if _view is None:
+        _cols[0].markdown("**Whole year — on screen now.**")
+    else:
+        _cols[0].button("Whole year", key="quarter_view_whole",
+                        on_click=_set_quarter_view, args=(None,))
+    for _i, _q in enumerate(_present):
+        if _view == _q:
+            _cols[_i + 1].markdown(f"**Q{_q} — on screen now.**")
+        else:
+            _cols[_i + 1].button(f"Q{_q}", key=f"quarter_view_{_q}",
+                                  on_click=_set_quarter_view, args=(_q,))
 
 def _upload_is_active():
     """True only while an uploaded staff list is the ACTIVE working
@@ -1234,6 +1268,15 @@ def near_flag_groups():
     men — the same rule as the flag check) whose pay gap sits between 4%
     and 5%: just under the 5% flag line, so they are the ones to watch.
     Returns a list of (family, level, gap %) sorted biggest gap first."""
+    # Worked out once per dataset view and kept for the visit: the
+    # cells depend only on the rows on screen, and recomputing them
+    # on every rerun made quarter switches feel slow.
+    _cache_key = ("near", st.session_state.get("active_upload_id")
+                  if DATA_SOURCE_NAME else "example",
+                  st.session_state.get("quarter_view"), len(df))
+    _cells_cache = st.session_state.setdefault("_flag_cells_cache", {})
+    if _cache_key in _cells_cache:
+        return _cells_cache[_cache_key]
     rows = []
     for (fam, lv), g in df.groupby(["family", "level"]):
         f = g[g.gender == "Female"]; ml = g[g.gender == "Male"]
@@ -1241,7 +1284,10 @@ def near_flag_groups():
             gap = (1 - f.base_salary.median() / ml.base_salary.median()) * 100
             if 4.0 <= gap < 5.0:
                 rows.append((fam, int(lv), round(float(gap), 1)))
-    return sorted(rows, key=lambda r: -r[2])
+    rows = sorted(rows, key=lambda r: -r[2])
+    if len(_cells_cache) > 8: _cells_cache.clear()
+    _cells_cache[_cache_key] = rows
+    return rows
 
 def gender_flag_cells():
     """EVERY gender group cell the audit measures — same kind of job, same
@@ -1259,6 +1305,15 @@ def gender_flag_cells():
     first, in the exact order the audit table sorted by gap has always
     put them in (so the standard view's bars do not move at all), then
     the remaining measured cells, biggest gap first."""
+    # Worked out once per dataset view and kept for the visit: the
+    # cells depend only on the rows on screen, and recomputing them
+    # on every rerun made quarter switches feel slow.
+    _cache_key = ("gender", st.session_state.get("active_upload_id")
+                  if DATA_SOURCE_NAME else "example",
+                  st.session_state.get("quarter_view"), len(df))
+    _cells_cache = st.session_state.setdefault("_flag_cells_cache", {})
+    if _cache_key in _cells_cache:
+        return _cells_cache[_cache_key]
     rows = []
     for (fam, lv), g in df.groupby(["family", "level"]):
         f = g[g.gender == "Female"]; ml = g[g.gender == "Male"]
@@ -1275,6 +1330,8 @@ def gender_flag_cells():
     out = pd.DataFrame(rows, columns=["family", "level", "n_female", "n_male",
                                       "gap_pct", "tenure_diff", "action"])
     if not len(out):
+        if len(_cells_cache) > 8: _cells_cache.clear()
+        _cells_cache[_cache_key] = out
         return out
     flagged = M["triage"].sort_values("gap_pct", ascending=False)
     flagged_keys = list(zip(flagged["family"], flagged["level"]))
@@ -1282,7 +1339,10 @@ def gender_flag_cells():
     rest = out[[(f, l) not in keyset for f, l in zip(out["family"], out["level"])]]
     rest = rest.sort_values("gap_pct", ascending=False, kind="stable")
     head = out.set_index(["family", "level"]).loc[flagged_keys].reset_index()
-    return pd.concat([head, rest]).reset_index(drop=True)
+    out = pd.concat([head, rest]).reset_index(drop=True)
+    if len(_cells_cache) > 8: _cells_cache.clear()
+    _cells_cache[_cache_key] = out
+    return out
 
 def race_flag_cells():
     """EVERY race group cell the race check measures — same kind of job,
@@ -1296,6 +1356,12 @@ def race_flag_cells():
     always shown them, then the remaining measured cells biggest gap
     first — and the cells below 5% join the data so the 4/5/6 choice
     recounts honestly at every setting."""
+    _cache_key = ("race", st.session_state.get("active_upload_id")
+                  if DATA_SOURCE_NAME else "example",
+                  st.session_state.get("quarter_view"), len(df))
+    _cells_cache = st.session_state.setdefault("_flag_cells_cache", {})
+    if _cache_key in _cells_cache:
+        return _cells_cache[_cache_key]
     races = [r for r in ["White", "Black", "Hispanic/Latino", "Asian",
                          "Other / Multiracial"]
              if r in set(df.race_ethnicity)]
@@ -1314,6 +1380,8 @@ def race_flag_cells():
     out = pd.DataFrame(rows, columns=["family", "level", "group",
                                       "n_group", "n_everyone", "gap_pct"])
     if not len(out):
+        if len(_cells_cache) > 8: _cells_cache.clear()
+        _cells_cache[_cache_key] = out
         return out
     flagged = RACE["flagged"].sort_values("gap_pct", ascending=False)
     flagged_keys = list(zip(flagged["family"], flagged["level"], flagged["group"]))
@@ -1321,7 +1389,10 @@ def race_flag_cells():
     rest = out[[(f, l, r) not in keyset for f, l, r in zip(out["family"], out["level"], out["group"])]]
     rest = rest.sort_values("gap_pct", ascending=False, kind="stable")
     head = out.set_index(["family", "level", "group"]).loc[flagged_keys].reset_index()
-    return pd.concat([head, rest]).reset_index(drop=True)
+    out = pd.concat([head, rest]).reset_index(drop=True)
+    if len(_cells_cache) > 8: _cells_cache.clear()
+    _cells_cache[_cache_key] = out
+    return out
 
 def cost_parts_by_name():
     """The five parts of the true total people cost as ONE ordered dict,
@@ -3724,6 +3795,7 @@ def _put_your_numbers_in():
             and _ident_now == st.session_state.get("deactivated_upload_id")):
         st.caption("Showing the built-in company. To work from a file again, drop in a different one, or take that file out of the box and drop it back in.")
     _years_quarters_section()
+    _quarter_picker()
     # The panel is an OUTPUT of the uploaded dataset being ACTIVE, so
     # its gate is the active-dataset state itself (_upload_is_active),
     # read fresh here — not the run's opening snapshot. After 'Back to

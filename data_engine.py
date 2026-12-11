@@ -294,14 +294,23 @@ def compute_metrics(df):
     m["explained_pct"]=float(m["raw_gap_pct"]-m["adjusted_gap_pct"])
     # Triage by family+level
     tri=[]
-    for (fam,lv),g in df.groupby(["family","level"]):
-        f=g[g.gender=="Female"]; ml=g[g.gender=="Male"]
-        if len(f)>=8 and len(ml)>=8:
-            gap=(1-f.base_salary.median()/ml.base_salary.median())*100
-            tenure_diff = ml.tenure_years.median()-f.tenure_years.median()
+    # One grouped pass for every cell's counts and medians — the same
+    # figures the per-cell filters produced, without re-scanning the
+    # whole frame for each kind of job and level (quarter switches
+    # recompute this, so it has to be quick).
+    _cell = df.groupby(["family","level","gender"]).agg(
+        n=("base_salary","size"), med_pay=("base_salary","median"),
+        med_tenure=("tenure_years","median"))
+    _cell = {(fam,lv,g): (int(r.n), float(r.med_pay), float(r.med_tenure))
+             for (fam,lv,g),r in _cell.iterrows()}
+    for fam,lv in sorted({(fam,lv) for fam,lv,_g in _cell}):
+        f = _cell.get((fam,lv,"Female")); ml = _cell.get((fam,lv,"Male"))
+        if f and ml and f[0]>=8 and ml[0]>=8:
+            gap=(1-f[1]/ml[1])*100
+            tenure_diff = ml[2]-f[2]
             if gap>=5:
                 action="Explained" if tenure_diff>=2.5 else "Justify" if gap<8 and tenure_diff>=1 else "Adjust"
-                tri.append(dict(family=fam,level=int(lv),n_female=len(f),n_male=len(ml),gap_pct=round(float(gap),1),tenure_diff=round(float(tenure_diff),1),action=action))
+                tri.append(dict(family=fam,level=int(lv),n_female=f[0],n_male=ml[0],gap_pct=round(float(gap),1),tenure_diff=round(float(tenure_diff),1),action=action))
     m["triage"]=pd.DataFrame(tri) if tri else pd.DataFrame(columns=["family","level","n_female","n_male","gap_pct","tenure_diff","action"])
     # Cost to fix: below-min to min + women in Adjust groups raised by group gap (capped at band max)
     cost_below=float((df.loc[df.below_min,"band_min"]-df.loc[df.below_min,"base_salary"]).sum())
@@ -358,7 +367,9 @@ def compute_metrics(df):
     m["model_r2"]=0.0 if np.isnan(_r2) else _r2
     # baseline: peer median by family+level
     med=df.groupby(["family","level_label"]).base_salary.median()
-    base_pred=Xte.apply(lambda r: med.get((r.family,r.level_label), df.base_salary.median()),axis=1)
+    _med_map = med.to_dict(); _med_all = df.base_salary.median()
+    base_pred=np.array([_med_map.get((fam,lv), _med_all)
+                        for fam,lv in zip(Xte.family, Xte.level_label)])
     m["baseline_mae"]=float(mean_absolute_error(yte,base_pred))
     resid = ytr - pipe.predict(Xtr); m["model_resid_std"]=float(np.std(resid)); m["ridge_model"]=pipe
     # permutation importance (simple): shuffle level numeric proxy via tenure? use grouped: report coefficients magnitude for levels
@@ -434,12 +445,17 @@ def compression_group(df):
     """The people at risk of pay compression: in the job 5+ years but paid
     below the middle pay position of new starters in the same kind of job at
     the same level. Same rule the headline count has always used."""
-    rows=[]
-    for _,g in df.groupby(["family","level"]):
-        new=g[g.tenure_years<1]; old=g[g.tenure_years>=5]
-        if len(new)>=3 and len(old):
-            rows.append(old[old.compa_ratio < new.compa_ratio.median()])
-    return pd.concat(rows) if rows else df.iloc[0:0].copy()
+    new = df[df.tenure_years<1].groupby(["family","level"]).compa_ratio.agg(["median","size"])
+    if not len(new):
+        return df.iloc[0:0].copy()
+    _keys = pd.MultiIndex.from_frame(df[["family","level"]])
+    _med = new["median"].reindex(_keys).to_numpy()
+    _n = new["size"].reindex(_keys).fillna(0).to_numpy()
+    out = df[(df.tenure_years>=5).to_numpy() & (_n>=3)
+             & (df.compa_ratio.to_numpy() < _med)]
+    # Same order the grouped build produced: by kind of job and level,
+    # original order within each group.
+    return out.sort_values(["family","level"], kind="stable")
 
 def gap_summary(df):
     """Just the two headline gaps (starting gap and leftover gap), worked out
@@ -494,7 +510,8 @@ def _race_leftover_vs_whole(df):
     effects = {groups[0]: 0.0}
     for r in groups[1:]:
         effects[r] = float(ols.coef_[cols.index(f"race::{r}")])
-    whole = sum(effects[r] * int((df.race_ethnicity == r).sum())
+    _counts = df.race_ethnicity.value_counts().to_dict()
+    whole = sum(effects[r] * int(_counts.get(r, 0))
                 for r in groups) / len(df)
     return {r: float(-(effects[r] - whole) * 100) for r in groups}
 
@@ -527,15 +544,19 @@ def race_audit(df):
     # same groups — only where the group and the rest of the cell each
     # have at least 8 people.
     flags = []
-    for (fam, lv), g in df.groupby(["family", "level"]):
-        cell_med = float(g.base_salary.median())
+    _cells = df.groupby(["family", "level"]).base_salary.agg(["median", "size"])
+    _subs = df.groupby(["family", "level", "race_ethnicity"]).base_salary.agg(["median", "size"])
+    _sub_map = {(fam, lv, r): (float(row["median"]), int(row["size"]))
+                for (fam, lv, r), row in _subs.iterrows()}
+    for (fam, lv), cell in _cells.iterrows():
+        cell_med = float(cell["median"]); cell_n = int(cell["size"])
         for r in groups:
-            sub = g[g.race_ethnicity == r]
-            if len(sub) >= RACE_MIN_CELL and len(g) - len(sub) >= RACE_MIN_CELL:
-                gap = (1 - float(sub.base_salary.median()) / cell_med) * 100
+            sub = _sub_map.get((fam, lv, r))
+            if sub and sub[1] >= RACE_MIN_CELL and cell_n - sub[1] >= RACE_MIN_CELL:
+                gap = (1 - sub[0] / cell_med) * 100
                 if round(float(gap), 1) >= 5:
                     flags.append(dict(family=fam, level=int(lv), group=r,
-                                      n_group=int(len(sub)), n_everyone=int(len(g)),
+                                      n_group=sub[1], n_everyone=cell_n,
                                       gap_pct=round(float(gap), 1)))
     out["flagged"] = pd.DataFrame(flags) if flags else pd.DataFrame(
         columns=["family", "level", "group", "n_group", "n_everyone", "gap_pct"])
@@ -566,11 +587,15 @@ def build_fix_list(df, M):
     for eid in set(below_s.index)|set(adjust_s.index):
         amt=float(below_s.get(eid,0.0)+adjust_s.get(eid,0.0))
         if amt>0: raises[eid]=amt
+    _who = {}
+    for eid, nm, fam, lv, pay in zip(df.employee_id, df.name, df.family,
+                                     df.level, df.base_salary):
+        _who.setdefault(eid, (nm, fam, lv, pay))
     rows=[]
     for eid,amt in raises.items():
-        r=df[df.employee_id==eid].iloc[0]
-        rows.append(dict(name=r["name"], employee_id=eid, family=r.family, level=int(r.level),
-                         current_pay=float(r.base_salary), target_pay=float(r.base_salary+amt),
+        nm, fam, lv, pay = _who[eid]
+        rows.append(dict(name=nm, employee_id=eid, family=fam, level=int(lv),
+                         current_pay=float(pay), target_pay=float(pay+amt),
                          raise_needed=round(amt,2)))
     out=pd.DataFrame(rows, columns=["name","employee_id","family","level",
                                     "current_pay","target_pay","raise_needed"])
@@ -582,16 +607,16 @@ def fix_components(df, M):
     employee_id: (a) the raise to the low end of the range for people below
     it, and (b) the raise for women in 'Fix the pay' groups. Used by the fix
     list and by the merit page, so both always agree."""
-    below={}
-    for _,r in df[df.below_min].iterrows():
-        below[r.employee_id]=float(r.band_min-r.base_salary)
+    _b = df[df.below_min]
+    below={eid: float(bmin-pay) for eid, bmin, pay
+           in zip(_b.employee_id, _b.band_min, _b.base_salary)}
     adjust={}
     if len(M["triage"]):
         for _,t in M["triage"][M["triage"].action=="Adjust"].iterrows():
             sub=df[(df.family==t.family)&(df.level==t.level)&(df.gender=="Female")]
-            for _,r in sub.iterrows():
-                lift=float(min(r.base_salary*(t.gap_pct/100), r.band_max-r.base_salary))
-                if lift>0: adjust[r.employee_id]=adjust.get(r.employee_id,0.0)+lift
+            for eid, pay, bmax in zip(sub.employee_id, sub.base_salary, sub.band_max):
+                lift=float(min(pay*(t.gap_pct/100), bmax-pay))
+                if lift>0: adjust[eid]=adjust.get(eid,0.0)+lift
     return pd.Series(below, dtype=float), pd.Series(adjust, dtype=float)
 
 def race_audit_by_population(df):
