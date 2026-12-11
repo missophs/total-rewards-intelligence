@@ -3918,12 +3918,12 @@ def page_overview():
     # PAGE 1 FLOW (the holistic reframe + the input amendments): this
     # page is the overview of the APP, not a findings report, and it is
     # a demonstration, not a filled-in report. It opens with what this
-    # app is, then PUT YOUR NUMBERS IN — the input section, up front:
-    # one staff list in, everything else calculated automatically, with
-    # the example file to download and drop straight back in, and the
-    # Your-numbers panel when a file is loaded. Then the ONE
-    # how-it-works section (what it uses and never uses, the fact
-    # sheet, who decides, and the method steps); then what the check
+    # app is, then the ONE how-it-works section right at the top
+    # (what it uses and never uses, the fact sheet, who decides,
+    # and the method steps), then PUT YOUR NUMBERS IN — the input
+    # section: one staff list in, everything else calculated
+    # automatically, and the Your-numbers panel when a file is
+    # loaded. Then what the check
     # produces: the cards, the five-things pre-read, Findings, the
     # gap picture (Page 1 only), the trend and doing-nothing
     # sections, the pay-openness table, and LAST, the leadership
@@ -3932,24 +3932,23 @@ def page_overview():
     # and the banner at the top of every page says so.
     # Page 1 opens WITHOUT a hero strip or stat cards (Melissa's
     # direction): the visitor arrives with nothing, so the page starts
-    # from the upload. The result lines — people in the file, kinds of
+    # from what the app is and how it works. The result lines — people in the file, kinds of
     # job, locations, the file's figures — are OUTPUTS: they are
     # filled in and shown only in the Your-numbers panel, once an
     # upload has actually happened, never at the top of the page and
     # never before an upload.
     st.markdown("#### What this app is")
     st.markdown("What the app does, in minutes where the work used to take a pay team weeks: it sets job levels and pay ranges, checks pay for fairness, checks job offers before they go out, looks ahead to how market pay is moving, and turns it all into a plan that company leaders can act on, viewed quarter by quarter or year by year.")
-    _put_your_numbers_in()
-    # ONE how-it-works place (Melissa, Dec 10): the detail that used
-    # to sit separately near the foot of the page — what the system
-    # uses and never uses, the fact sheet, and who is in charge — is
-    # folded into this section, and the method steps follow it here.
-    # There is no second how-we-work section and no second method
-    # box further down the page.
+    # ONE how-it-works place, right at the top under "What this
+    # app is" (Melissa, Dec 11): what the system uses and never
+    # uses, the fact sheet, who is in charge, and the method
+    # steps. The upload section follows it. There is no second
+    # how-we-work section and no second method box further down
+    # the page.
     st.markdown("#### How it works — what it uses, and what a person decides")
     st.write("**The system never sets anyone's pay, and it is never given sex, race, or age when it guesses pay — it flags, drafts, and records, and a person approves every decision.**")
     st.markdown(
-     "**How information comes in:** one staff list, dropped in above — each person's job, level, location, pay, time in the job, and performance. Everything else in the app is worked out from that one file; nothing else has to be filled in. (The Jobs page also takes a file of its own: a job description, for a title that isn't in its list.)\n\n"
+     "**How information comes in:** one staff list, dropped in below — each person's job, level, location, pay, time in the job, and performance. Everything else in the app is worked out from that one file; nothing else has to be filled in. (The Jobs page also takes a file of its own: a job description, for a title that isn't in its list.)\n\n"
      "**Fact sheet about the pay-guessing tool (called a model card — a short fact sheet about a tool: what it uses, what it never uses, and how it was checked):** the facts it is allowed to use are the kind of job, the level, the location, time in the job, and work performance. "
      "**What it never uses to set pay:** sex, race, and age — those are used only to *check* whether outcomes are fair. "
      "Fairness checks run on this data: the like-for-like pay-gap check (a regression — a math check that compares people in the same job, level, and location), sorting groups with a gap of 5% or bigger into 'Fix the pay / Write down the reason / Explained,' comparing who gets promoted, and comparing overtime and stock awards. The results are the worked-out numbers on the Fair Pay page.\n\n"
@@ -3983,6 +3982,7 @@ def page_overview():
      f"- On this check: {len(M['triage'])} groups are flagged, listed on the Fair Pay page.")
     st.markdown("The 'What we could do' list further down this page uses these same shared numbers — the cost to fix, the count of flagged groups, and the promotion shares — and every item on it starts as 'Waiting for a person to decide', because a person decides before anything changes.")
     st.markdown("**Reference each page:** every page of this app shows how its own numbers were worked out. Look for the 'The check reads' box at the foot of each page.")
+    _put_your_numbers_in()
     st.markdown("---")
     if DATA_SOURCE_NAME:
         st.markdown("#### Your file")
@@ -4289,8 +4289,8 @@ def page_fairpay():
     else:
         st.write("No group in this check reaches the 5% flag line — every group the check could measure sits under it.")
     st.write(f"Groups flagged: **{len(M['triage'])}** · Groups labeled 'Fix the pay': **{int((M['triage'].action=='Adjust').sum()) if len(M['triage']) else 0}**")
-    st.markdown("#### The same check, with race as the lens")
-    st.write("Race is a **lens**, never a fair reason and never an input that sets pay. This check works the same way as the sex check: the same fair reasons are held equal — kind of job, level, location, time in the job, performance. Each group's figure is how its pay compares with the company as a whole once those fair reasons are held equal — White is one of the groups in the list, with its own figure, not the yardstick the others are measured from. A gap is only shown for a group with at least 30 people in it. The picture below carries both checks together: women versus men, and by race.")
+    st.markdown("#### The same check, with race and gender as the lens")
+    st.write("Race and gender are **lenses**, never fair reasons and never inputs that set pay. The gender check compares women versus men; the race check works the same way, with the same fair reasons held equal — kind of job, level, location, time in the job, performance. For race, each group's figure is how its pay compares with the company as a whole once those fair reasons are held equal — White is one of the groups in the list, with its own figure, not the yardstick the others are measured from. A gap is only shown for a group with at least 30 people in it. The picture below carries both checks together: women versus men, and by race.")
     st.markdown("#### The flagged groups in one picture")
     # The chart is fed EVERY group cell the check measured (see
     # gender_flag_cells), biggest gap first, showing the 30 biggest —
@@ -4445,7 +4445,7 @@ def page_fairpay():
         # a company-wide figure — a plain line, never a bare empty table.
         st.write("No group in this file has the 30 people the check needs before it shows a company-wide figure, so this part of the check has nothing to show for this file.")
     _trigger = M["triage"][M["triage"].action.isin(["Adjust","Justify"])] if len(M["triage"]) else M["triage"]
-    st.markdown("#### The European rule and joint pay reviews")
+    st.markdown("#### Joint pay reviews — Europe and other countries")
     st.write("A joint pay review means the company and worker representatives go through a group's pay together and agree what to fix.")
     if len(_trigger) == 1:
         _trig_line = "In this check, 1 group is in that position."
@@ -4454,7 +4454,7 @@ def page_fairpay():
     else:
         _trig_line = "In this check, no groups are in that position."
     st.write(f"This app is for US companies. The 5% line it uses is borrowed from the European rule, because US law sets no percentage and the European line is the clearest standard there is. The European duty itself — a joint pay review where a group's leftover gap is 5% or bigger and fair reasons can't explain it, with pay-gap reporting starting June 2027 for larger employers — applies only if the company employs people in Europe. {_trig_line}")
-    st.write("In regards to other countries, for example APAC: the rules are each country's own — Australia and Japan, for example, require large employers to report sex pay gaps, each in their own way — and this app doesn't check those rules. This is general information, not legal advice.")
+    st.write("Other countries have their own versions of this closer look at pay gaps: Australia and Japan, for example, require large employers to report gender pay gaps, each in their own way — and this app doesn't check those rules. This is general information, not legal advice.")
     nav_buttons("3. Fair Pay & Open Pay Ranges")
 
 def _log_session_check(kind, inputs, row):
