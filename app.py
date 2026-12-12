@@ -930,12 +930,85 @@ def _on_saved_year_pick():
     else:
         st.session_state.pop("annual_year", None)
 
+def _save_file_control():
+    """The ONE save control — the Year dropdown (pick the year to
+    save as; Melissa, Dec 12) and the 'Save this
+    file' button, with the saved confirmation — directly below the
+    staff-list upload box on Page 1, right where the file was
+    dropped in (Melissa, Dec 12), before the employer-costs
+    percentage input. Saving is annual, offered only for a file
+    the visitor brought — never the built-in company — and only
+    ever on the save click; the whole year file is kept, whichever
+    quarter is on screen. Nothing is saved on its own. With no
+    uploaded file active, no save control shows, as before."""
+    if st.session_state.get("_quarter_saved_msg"):
+        st.write(st.session_state.pop("_quarter_saved_msg"))
+    if not (_upload_is_active()
+            and st.session_state.get("dataset") == "upload"):
+        return
+    if _drive_config() is None:
+        return
+    try:
+        quarters = _list_saved_quarters()
+    except _QuarterStoreError:
+        # Said once, here under the upload; the Years and quarters
+        # section below sees the flag and does not repeat it.
+        st.session_state["_saved_years_unreachable_shown"] = True
+        st.write("The saved years and quarters could not be reached just now — the app still works from the file on screen. Try again in a few minutes.")
+        return
+    if st.session_state.get("quarter_view"):
+        st.write("Saving keeps the whole year file, whichever quarter is on screen.")
+    # The year to save as is picked from a dropdown, not typed
+    # (Melissa, Dec 12): a range around the current year, current
+    # year preselected, plus any already-saved years even when
+    # they fall outside the range.
+    _now_year = datetime.now().year
+    _year_options = {str(y) for y in range(_now_year - 3, _now_year + 4)}
+    for q in quarters:
+        _parts = _saved_name_parts(q["name"])
+        if _parts:
+            _year_options.add(str(_parts[0]))
+    _year_options = sorted(_year_options)
+    if st.session_state.get("quarter_name") not in _year_options:
+        st.session_state["quarter_name"] = str(_now_year)
+    st.selectbox("Year — save this file as", _year_options,
+                 key="quarter_name",
+                 help="The year this staff list belongs to. Saving is once a year, and the saved year is kept in the Google Drive folder \u201cPay Equity \u2014 Saved Years\u201d for everyone invited to open.")
+    _name = str(st.session_state.get("quarter_name") or "").strip()
+    _existing = {q["name"] for q in quarters}
+    if st.session_state.get("_quarter_replace_confirm") == _name and _name:
+        st.write(f"**{_name} is already saved. Saving again replaces the staff list and figures stored under that year.**")
+        if st.button(f"Yes, replace {_name}", key="quarter_replace_btn"):
+            try:
+                _save_year(_name)
+            except _QuarterStoreError:
+                st.write("That could not be saved just now — nothing was changed. Try again in a few minutes.")
+            else:
+                st.session_state.pop("_quarter_replace_confirm", None)
+                st.session_state["_quarter_saved_msg"] = f"**Saved. {_name} now holds the file on screen, in the Google Drive folder \u201cPay Equity \u2014 Saved Years\u201d.**"
+                st.rerun()
+    elif st.button("Save this file", key="quarter_save_btn"):
+        if not _YEAR_NAME_OK.match(_name):
+            st.write("That name cannot be used — saving is by year, like 2026. Quarters are read from the file's Quarter column. Nothing was saved.")
+        elif _name in _existing:
+            st.session_state["_quarter_replace_confirm"] = _name
+            st.rerun()
+        else:
+            try:
+                _save_year(_name)
+            except _QuarterStoreError:
+                st.write("That could not be saved just now — nothing was changed. Try again in a few minutes.")
+            else:
+                st.session_state["_quarter_saved_msg"] = f"**Saved as {_name}, in the Google Drive folder \u201cPay Equity \u2014 Saved Years\u201d. Pull it up from the dropdown under Years and quarters below whenever you want it.**"
+                st.rerun()
+
 def _years_quarters_section():
     """Page 1's Years and quarters section, inside 'Put your numbers
     in'. Order (Melissa, Dec 11-12): the heading and how it works,
-    then the ONE save control — 'Save this file' with its Year
-    field — then the saved confirmation, then the saved-year
-    dropdown that pulls a year up. The quarter picker is NOT here:
+    then the saved-year dropdown that pulls a year up. The ONE save
+    control is NOT here: the Year dropdown and 'Save this file' button
+    sit directly below the upload box, above this section (see
+    _save_file_control). The quarter picker is NOT here either:
     it sits with the numbers it changes, immediately above the
     Your-numbers panel (see _quarter_picker). Saving is annual,
     offered only for a file the visitor brought — never the
@@ -945,51 +1018,16 @@ def _years_quarters_section():
     named in the how-it-works line, where anyone invited can find
     them."""
     st.markdown("#### Years and quarters")
-    st.write("Look at results by year or by quarter. The app reads the quarter from the staff list itself — a Quarter column saying Q1, Q2, Q3 or Q4 beside each person. Save once a year and that year is kept in the Google Drive folder \u201cPay Equity \u2014 Saved Years\u201d, ready for everyone invited to open. Pull a saved year up from the dropdown below and every page works from it.")
+    st.write("Look at results by year or by quarter. The app reads the quarter from the staff list itself — a Quarter column saying Q1, Q2, Q3 or Q4 beside each person. Save once a year — the Year dropdown and the Save this file button sit right under the upload box above — and that year is kept in the Google Drive folder \u201cPay Equity \u2014 Saved Years\u201d, ready for everyone invited to open. Pull a saved year up from the dropdown below and every page works from it.")
     if _drive_config() is None:
         st.write("Saving years is not set up yet — each file works for this visit only.")
         return
     try:
         quarters = _list_saved_quarters()
     except _QuarterStoreError:
-        st.write("The saved years and quarters could not be reached just now — the app still works from the file on screen. Try again in a few minutes.")
+        if not st.session_state.pop("_saved_years_unreachable_shown", None):
+            st.write("The saved years and quarters could not be reached just now — the app still works from the file on screen. Try again in a few minutes.")
         return
-    if _upload_is_active() and st.session_state.get("dataset") == "upload":
-        if st.session_state.get("quarter_view"):
-            st.write("Saving keeps the whole year file, whichever quarter is on screen.")
-        if "quarter_name" not in st.session_state:
-            st.session_state["quarter_name"] = str(datetime.now().year)
-        st.text_input("Year", key="quarter_name",
-                      help="The year this staff list belongs to. Saving is once a year, and the saved year is kept in the Google Drive folder \u201cPay Equity \u2014 Saved Years\u201d for everyone invited to open.")
-        _name = str(st.session_state.get("quarter_name") or "").strip()
-        _existing = {q["name"] for q in quarters}
-        if st.session_state.get("_quarter_replace_confirm") == _name and _name:
-            st.write(f"**{_name} is already saved. Saving again replaces the staff list and figures stored under that year.**")
-            if st.button(f"Yes, replace {_name}", key="quarter_replace_btn"):
-                try:
-                    _save_year(_name)
-                except _QuarterStoreError:
-                    st.write("That could not be saved just now — nothing was changed. Try again in a few minutes.")
-                else:
-                    st.session_state.pop("_quarter_replace_confirm", None)
-                    st.session_state["_quarter_saved_msg"] = f"**Saved. {_name} now holds the file on screen, in the Google Drive folder \u201cPay Equity \u2014 Saved Years\u201d.**"
-                    st.rerun()
-        elif st.button("Save this file", key="quarter_save_btn"):
-            if not _YEAR_NAME_OK.match(_name):
-                st.write("That name cannot be used — saving is by year, like 2026. Quarters are read from the file's Quarter column. Nothing was saved.")
-            elif _name in _existing:
-                st.session_state["_quarter_replace_confirm"] = _name
-                st.rerun()
-            else:
-                try:
-                    _save_year(_name)
-                except _QuarterStoreError:
-                    st.write("That could not be saved just now — nothing was changed. Try again in a few minutes.")
-                else:
-                    st.session_state["_quarter_saved_msg"] = f"**Saved as {_name}, in the Google Drive folder \u201cPay Equity \u2014 Saved Years\u201d. Pull it up from the dropdown below whenever you want it.**"
-                    st.rerun()
-    if st.session_state.get("_quarter_saved_msg"):
-        st.write(st.session_state.pop("_quarter_saved_msg"))
     if st.session_state.get("_saved_year_load_error"):
         st.write(st.session_state.pop("_saved_year_load_error"))
     if not quarters:
@@ -3924,6 +3962,10 @@ def _put_your_numbers_in():
     st.dataframe(_sample_show, use_container_width=True, hide_index=True)
     st.file_uploader("Drop your staff list here (same columns)", type=["csv", "xlsx"],
                      key="staff_upload", on_change=_activate_upload)
+    # The save control sits right here, directly below the upload
+    # box — where the file was just dropped in (Melissa, Dec 12) —
+    # before the employer-costs percentage input.
+    _save_file_control()
     # The employer-cost setting: ONE percentage for the whole company,
     # applied on top of pay wherever a loaded cost is worked out. It
     # sits here, with the file input, because it is the one other
