@@ -459,19 +459,17 @@ def _load_staff_file(up):
         else:
             raw = pd.read_csv(up)
     except Exception:
-        st.session_state["upload_error"] = ("That file could not be read as a staff list. "
-            "It needs to be an Excel (.xlsx) or CSV file — one row per person, with the columns listed above. Nothing was loaded.")
+        st.session_state["upload_error"] = ("That file could not be read as a staff list, so nothing was loaded — it needs to be an Excel (.xlsx) or CSV file with the columns listed above.")
         return
     prepared, err = prepare_staff_list(raw)
     if err:
-        st.session_state["upload_error"] = err
+        st.session_state["upload_error"] = ("That file doesn't have the columns this check needs, so nothing was loaded — the column list above shows the shape.")
         return
     try:
         _m = compute_metrics(prepared)
         bundle = _bundle_for(prepared, up.name)
     except Exception:
-        st.session_state["upload_error"] = ("That file loaded, but the check could not run on it — "
-            "it may be too small, or one of its columns holds words where the check needs numbers. Nothing was loaded.")
+        st.session_state["upload_error"] = ("That file loaded, but the check could not run on it, so nothing was loaded — it may be too small, or a column holds words where the check needs numbers.")
         return
     st.session_state["upload_bundle"] = bundle
     st.session_state["dataset"] = "upload"
@@ -4087,7 +4085,7 @@ def _put_your_numbers_in():
         _load_staff_file(_up_now)
         st.rerun()
     if st.session_state.get("upload_error"):
-        st.error(st.session_state["upload_error"])
+        st.write(st.session_state["upload_error"])
     if (not DATA_SOURCE_NAME and _ident_now is not None
             and _ident_now == st.session_state.get("deactivated_upload_id")):
         st.caption("Showing the built-in company. To work from a file again, drop in a different one, or take that file out of the box and drop it back in.")
@@ -4255,7 +4253,7 @@ def page_overview():
      "Fairness checks run on this data: the like-for-like pay-gap check (a regression — a math check that compares people in the same job, level, and location), sorting groups with a gap of 5% or bigger into 'Fix the pay / Write down the reason / Explained,' comparing who gets promoted, and comparing overtime and stock awards. The results are the worked-out numbers on the Fair Pay page.\n\n"
      "**How a check runs:** the system tidies up and levels jobs, prices a fix person by person, and writes the first draft of the words — always from numbers it actually worked out. "
      "A flagged group gets a label, not a final answer: the label says where to look.\n\n"
-     "**Two phrases used all through this app:** [**fair reasons**](#fair-reasons-explained) are the things that can fairly explain a pay difference — same kind of job, same level, same location, similar time in the job, and performance. The [**leftover gap**](#fair-reasons-explained) (the pay difference still there after those fair reasons are held equal) is what is left once they are accounted for — in plain words, the part nobody has explained yet.")
+     "**Two phrases used all through this app:** <u><strong>fair reasons</strong></u> are the things that can fairly explain a pay difference — same kind of job, same level, same location, similar time in the job, and performance. The <u><strong>leftover gap</strong></u> (the pay difference still there after those fair reasons are held equal) is what is left once they are accounted for — in plain words, the part nobody has explained yet.", unsafe_allow_html=True)
     st.write("**A person is always in charge:** the system flags problems, drafts words, and keeps the record. A person decides every job offer, every pay fix, and every promotion. The system never changes anyone's pay, never sends a pay summary on its own, and every item the check points to is written down in the 'What we could do' list further down this page (the audit trail — a written record of what the check pointed to, and what was decided, so it can be checked later). Every offer checked on the Check a Job Offer page and every promotion checked on the Yearly Pay Raises & the Budget page during this visit is also noted, as the check happens, in the working record on the Money View for Finance page — the job, the location, the pay, the label it got, and the safer figure where there was one. It starts empty each visit and holds only this visit's checks.")
     st.markdown("#### The check reads — how these numbers were worked out")
     st.markdown("The steps below are the method — what the check does at each step, for any company. The figures in them are the ones from this check, shown so the method is easy to follow. No new numbers are worked out in this section: the fairness results are the same shared workings as the Fair Pay page, not worked out a second time here.")
@@ -4314,7 +4312,7 @@ def page_overview():
         "We use the middle, not the average, because a few very high earners pull an average up.",
     ]
     _found_right = [
-        (f"Once we account for kind of job, level, location, time in the job, and performance, {M['explained_pct']:.1f} points of that gap are explained by people doing different jobs at different levels — leaving a [**leftover gap**](#fair-reasons-explained) of {M['adjusted_gap_pct']:.1f}% (still there after [**fair reasons**](#fair-reasons-explained)) that those fair reasons do not explain."
+        (f"Once we account for kind of job, level, location, time in the job, and performance, {M['explained_pct']:.1f} points of that gap are explained by people doing different jobs at different levels — leaving a <u><strong>leftover gap</strong></u> of {M['adjusted_gap_pct']:.1f}% (still there after <u><strong>fair reasons</strong></u>) that those fair reasons do not explain."
          if M['adjusted_gap_pct'] >= 0 else
          f"Once we account for kind of job, level, location, time in the job, and performance, {M['explained_pct']:.1f} points of that gap are explained by people doing different jobs at different levels. The {M['adjusted_gap_pct']:.1f}% left over runs the other way — after the fair reasons, women are paid more than men on this measure, by {abs(M['adjusted_gap_pct']):.1f}%."),
         f"Women hold senior jobs (level 6 and above) at {M['promo_female']:.1f}% vs {M['promo_male']:.1f}% for men — so who gets promoted, not just what people are paid, needs a close look.",
@@ -4335,7 +4333,7 @@ def page_overview():
                 f'padding:8px 12px; border-radius:0 8px 8px 0; color:#1f2a37; '
                 f'margin-bottom:8px;">- {_fb}</div>', unsafe_allow_html=True)
         else:
-            _fc2.markdown(f"- {_fb}")
+            _fc2.markdown(f"- {_fb}", unsafe_allow_html=True)
     st.markdown("**The pay ranges behind that last bullet live on the Jobs, Levels & Career Paths page — the button below takes you straight to them. ↓**")
     st.button("See the pay bands \u2192", key="bands_link_btn", on_click=_go_to,
               args=("2. Jobs, Levels & Career Paths",))
@@ -4499,8 +4497,7 @@ def page_fairpay():
     # waterfall lives on Page 1 only — Melissa, Dec 10: once, not on
     # both pages.) All figures are from the active dataset, so an
     # uploaded file moves every one.
-    st.markdown('<a id="fair-pay-method"></a>', unsafe_allow_html=True)
-    st.write("What this check is: it compares the pay of women and men doing the same work, and the pay of each race group — White included — with the company as a whole \u2014 holding the [**fair reasons**](#fair-pay-method) equal (same kind of job, same level, same location, same time in the job, same performance). What is still there after that is the [**leftover gap**](#fair-pay-method) (the pay difference still there after fair reasons are held equal — the part nobody has explained yet). It answers one question: is anyone paid less because of who they are, rather than because of the work they do? Sex and race are only ever used to check \u2014 never to set anyone's pay. The sex check is women versus men throughout this page.")
+    st.write("What this check is: it compares the pay of women and men doing the same work, and the pay of each race group — White included — with the company as a whole \u2014 holding the <u><strong>fair reasons</strong></u> equal (same kind of job, same level, same location, same time in the job, same performance). What is still there after that is the <u><strong>leftover gap</strong></u> (the pay difference still there after fair reasons are held equal — the part nobody has explained yet). It answers one question: is anyone paid less because of who they are, rather than because of the work they do? Sex and race are only ever used to check \u2014 never to set anyone's pay. The sex check is women versus men throughout this page.", unsafe_allow_html=True)
     _explanation_link("3. Fair Pay & Open Pay Ranges", "explain_link_fairpay")
     st.markdown("#### Where people sit in their pay range")
     _rg_total = len(df)
