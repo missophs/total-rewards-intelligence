@@ -3,13 +3,15 @@ Built for Melissa Weiss's demo portfolio. All data is synthetic.
 AI runs locally/deterministically (sklearn/numpy/pandas) — no paid APIs, no LLM keys.
 The system flags and drafts; a human always approves. AI never changes anyone's pay.
 """
-import base64
 import hashlib
 import io
 import json
 import re
+import time
 import urllib.error
+import urllib.parse
 import urllib.request
+import uuid
 import numpy as np, pandas as pd, streamlit as st
 import streamlit.components.v1 as components
 from datetime import datetime
@@ -545,25 +547,32 @@ def _back_to_example():
     st.session_state["prev_snapshot"] = None
 
 # --- YEARS AND QUARTERS (cloud saving) ------------------------------------
-# Melissa, Dec 11 2026: the rhythm is annual — saving is done once a
-# year, and quarters are for viewing: "the app needs to be able to
-# decipher quarters basically." So a saved entry is a YEAR (YYYY),
-# saved once a year into a SEPARATE PRIVATE GitHub repository
-# (missophs/pay-equity-data) reached through the GitHub Contents API —
-# this app's code repository is public, so the access token comes only
-# from Streamlit secrets (data_repo_token, with an optional data_repo
-# naming a different private repository). The token is never written
-# into the code, never logged and never shown. With no token set,
-# saving is simply not switched on and the app runs exactly as before.
-# Each saved year is two files in that repository: quarters/<year>.csv
-# (the staff list, Quarter column included when the file carries one)
-# and quarters/<year>.json (the saved date and headline figures, so a
-# year can be lined up against the year before without loading both
-# files). Quarters are deciphered from the staff list's own Quarter
-# column — never saved separately. (A YYYY-Qn entry saved by an older
-# build still lists and loads.) There is no delete: a saved year stays
-# saved; saving over a year asks first.
+# Melissa, Dec 11-12 2026: the rhythm is annual — saving is done once
+# a year, and quarters are for viewing: "the app needs to be able to
+# decipher quarters basically." Saved years live in plain cloud
+# storage someone can find: a Google Drive folder named
+# "Pay Equity — Saved Years", shared with the people invited to the
+# app, so the CFO can open Drive and see each saved year sitting
+# there as a plain file. The app reaches that folder through the
+# Drive API with an OAuth refresh token granted for the full Drive
+# scope (https://www.googleapis.com/auth/drive — the narrower
+# drive.file scope cannot see a folder Melissa created herself).
+# The client id, client secret, refresh token and folder id come
+# only from Streamlit secrets (drive_client_id, drive_client_secret,
+# drive_refresh_token, drive_folder_id); they are never written into
+# the code, never logged and never shown. With any of them missing,
+# saving is simply not set up and the app runs exactly as before.
+# Each saved year is two files in that folder: <year>.csv (the staff
+# list, Quarter column included when the file carries one) and
+# <year>.json (the saved date and headline figures, so a year can be
+# lined up against the year before without loading both files).
+# Quarters are deciphered from the staff list's own Quarter column —
+# never saved separately. (A YYYY-Qn entry saved by an older build
+# still lists and loads.) There is no delete in the app: a saved
+# year stays saved; saving over a year asks first.
 _YEAR_NAME_OK = re.compile(r"^\d{4}$")
+_DRIVE_FOLDER_NAME = "Pay Equity \u2014 Saved Years"
+_SAVED_FILE_OK = re.compile(r"^(\d{4}(?:-Q[1-4])?)\.(csv|json)$")
 
 def _quarter_year(name):
     """(year, quarter) for a name like 2026-Q1, else None."""
@@ -588,56 +597,149 @@ class _QuarterStoreError(Exception):
     """The saved years could not be reached — shown as one plain
     sentence, never as an error box, and the app carries on."""
 
-def _data_repo_config():
-    """(token, repository) from Streamlit secrets; token is None when
-    saving has not been switched on."""
+def _drive_config():
+    """The Drive settings from Streamlit secrets, or None when
+    saving has not been set up (any one of them missing)."""
+    keys = ("drive_client_id", "drive_client_secret",
+            "drive_refresh_token", "drive_folder_id")
     try:
-        token = st.secrets.get("data_repo_token")
-        repo = st.secrets.get("data_repo") or "missophs/pay-equity-data"
+        cfg = {k: st.secrets.get(k) for k in keys}
     except Exception:
-        return None, "missophs/pay-equity-data"
-    return (str(token) if token else None), str(repo)
+        return None
+    if not all(cfg.values()):
+        return None
+    return {k: str(v) for k, v in cfg.items()}
 
-def _gh_call(method, path, payload=None):
-    """One GitHub Contents API call. Returns (status, parsed JSON or
-    None). A missing file or folder comes back as 404 for the caller
-    to read plainly; a network failure raises _QuarterStoreError."""
-    token, repo = _data_repo_config()
-    url = f"https://api.github.com/repos/{repo}/contents/{path}"
-    data = json.dumps(payload).encode("utf-8") if payload is not None else None
-    req = urllib.request.Request(url, data=data, method=method, headers={
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "Content-Type": "application/json",
-    })
+def _drive_access_token(cfg):
+    """A short-lived Drive access token, refreshed from the stored
+    refresh token and kept for the visit until it is about to run
+    out. The tokens themselves are never shown or logged."""
+    cached = st.session_state.get("_drive_token")
+    if cached and cached[1] > time.time() + 60:
+        return cached[0]
+    data = urllib.parse.urlencode({
+        "client_id": cfg["drive_client_id"],
+        "client_secret": cfg["drive_client_secret"],
+        "refresh_token": cfg["drive_refresh_token"],
+        "grant_type": "refresh_token",
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        "https://oauth2.googleapis.com/token", data=data, method="POST",
+        headers={"Content-Type": "application/x-www-form-urlencoded"})
     try:
         with urllib.request.urlopen(req, timeout=15) as resp:
-            body = resp.read().decode("utf-8")
-            return resp.status, (json.loads(body) if body else None)
+            body = json.loads(resp.read().decode("utf-8") or "{}")
+    except Exception:
+        raise _QuarterStoreError("unreachable")
+    token = body.get("access_token")
+    if not token:
+        raise _QuarterStoreError("unreachable")
+    st.session_state["_drive_token"] = (
+        token, time.time() + float(body.get("expires_in") or 3600))
+    return token
+
+def _drive_call(method, url, data=None, content_type=None):
+    """One Drive API call. Returns (status, raw body bytes). A
+    missing file comes back as 404 for the caller to read plainly;
+    anything else that goes wrong raises _QuarterStoreError."""
+    cfg = _drive_config()
+    if cfg is None:
+        raise _QuarterStoreError("not set up")
+    headers = {"Authorization": f"Bearer {_drive_access_token(cfg)}"}
+    if content_type:
+        headers["Content-Type"] = content_type
+    req = urllib.request.Request(url, data=data, method=method,
+                                 headers=headers)
+    try:
+        with urllib.request.urlopen(req, timeout=15) as resp:
+            return resp.status, resp.read()
     except urllib.error.HTTPError as e:
         if e.code == 404:
-            return 404, None
+            return 404, b""
         raise _QuarterStoreError(str(e.code))
     except Exception:
         raise _QuarterStoreError("unreachable")
 
-def _gh_read_file(path):
-    """A stored file's text, or None when it is not there."""
-    status, body = _gh_call("GET", path)
-    if status == 404 or not body:
-        return None
-    return base64.b64decode(body.get("content", "")).decode("utf-8")
+def _drive_list_files():
+    """Every file sitting in the saved-years folder: [{id, name,
+    mimeType}]. Other files someone keeps in the folder are listed
+    here and ignored by the caller."""
+    cfg = _drive_config()
+    if cfg is None:
+        raise _QuarterStoreError("not set up")
+    files = []
+    page_token = None
+    while True:
+        params = {"q": f"'{cfg['drive_folder_id']}' in parents "
+                       "and trashed = false",
+                  "fields": "nextPageToken,files(id,name,mimeType)",
+                  "pageSize": "1000"}
+        if page_token:
+            params["pageToken"] = page_token
+        status, body = _drive_call(
+            "GET", "https://www.googleapis.com/drive/v3/files?"
+            + urllib.parse.urlencode(params))
+        if status == 404:
+            raise _QuarterStoreError("folder missing")
+        parsed = json.loads(body.decode("utf-8") or "{}")
+        files.extend(parsed.get("files") or [])
+        page_token = parsed.get("nextPageToken")
+        if not page_token:
+            return files
 
-def _gh_write_file(path, text, message):
-    """Create or replace one stored file (the current version's sha
-    goes with a replacement, as the API requires)."""
-    status, body = _gh_call("GET", path)
-    payload = {"message": message,
-               "content": base64.b64encode(text.encode("utf-8")).decode("ascii")}
-    if status != 404 and body and body.get("sha"):
-        payload["sha"] = body["sha"]
-    _gh_call("PUT", path, payload)
+def _drive_find_file(name, files=None):
+    """The Drive file id for a name in the folder, or None."""
+    for entry in (files if files is not None else _drive_list_files()):
+        if entry.get("name") == name:
+            return entry.get("id")
+    return None
+
+def _drive_read_file(name, file_id=None):
+    """A stored file's text, or None when it is not there."""
+    fid = file_id or _drive_find_file(name)
+    if not fid:
+        return None
+    status, body = _drive_call(
+        "GET", "https://www.googleapis.com/drive/v3/files/"
+        + urllib.parse.quote(str(fid), safe="") + "?alt=media")
+    if status == 404:
+        return None
+    return body.decode("utf-8")
+
+def _drive_write_file(name, text, mime_type):
+    """Create or replace one file in the saved-years folder, under
+    its plain name (2026.csv), so it is easy to find in Drive.
+    Returns the file's Drive id."""
+    cfg = _drive_config()
+    if cfg is None:
+        raise _QuarterStoreError("not set up")
+    existing = _drive_find_file(name)
+    if existing:
+        status, body = _drive_call(
+            "PATCH", "https://www.googleapis.com/upload/drive/v3/files/"
+            + urllib.parse.quote(str(existing), safe="")
+            + "?uploadType=media",
+            data=text.encode("utf-8"), content_type=mime_type)
+    else:
+        boundary = "pay-equity-" + uuid.uuid4().hex
+        metadata = json.dumps({"name": name,
+                               "parents": [cfg["drive_folder_id"]],
+                               "mimeType": mime_type})
+        payload = (f"--{boundary}\r\n"
+                   "Content-Type: application/json; charset=UTF-8\r\n\r\n"
+                   f"{metadata}\r\n"
+                   f"--{boundary}\r\n"
+                   f"Content-Type: {mime_type}\r\n\r\n").encode("utf-8") \
+            + text.encode("utf-8") \
+            + f"\r\n--{boundary}--\r\n".encode("utf-8")
+        status, body = _drive_call(
+            "POST", "https://www.googleapis.com/upload/drive/v3/files"
+            "?uploadType=multipart", data=payload,
+            content_type=f"multipart/related; boundary={boundary}")
+    try:
+        return json.loads(body.decode("utf-8") or "{}").get("id") or existing
+    except Exception:
+        return existing
 
 def _list_saved_quarters():
     """Every saved year (and any quarter an older build saved),
@@ -648,25 +750,27 @@ def _list_saved_quarters():
     cached = st.session_state.get("_quarters_cache")
     if cached is not None:
         return cached
-    status, body = _gh_call("GET", "quarters")
+    files = _drive_list_files()
+    file_ids = {}
     quarters = {}
-    if status != 404 and body:
-        for entry in body:
-            fname = entry.get("name", "")
-            if fname.endswith(".csv"):
-                quarters.setdefault(fname[:-4], {"name": fname[:-4],
-                                                 "saved": None, "headlines": None})
-            elif fname.endswith(".json"):
-                name = fname[:-5]
-                q = quarters.setdefault(name, {"name": name, "saved": None,
-                                               "headlines": None})
-                try:
-                    sidecar = json.loads(_gh_read_file(f"quarters/{fname}") or "{}")
-                    q["saved"] = sidecar.get("saved")
-                    q["headlines"] = sidecar.get("headlines")
-                except Exception:
-                    pass
+    for entry in files:
+        m = _SAVED_FILE_OK.match(entry.get("name") or "")
+        if not m:
+            continue
+        name, kind = m.group(1), m.group(2)
+        file_ids[entry["name"]] = entry.get("id")
+        q = quarters.setdefault(name, {"name": name, "saved": None,
+                                       "headlines": None})
+        if kind == "json":
+            try:
+                sidecar = json.loads(
+                    _drive_read_file(entry["name"], entry.get("id")) or "{}")
+                q["saved"] = sidecar.get("saved")
+                q["headlines"] = sidecar.get("headlines")
+            except Exception:
+                pass
     out = [quarters[k] for k in sorted(quarters, key=_quarter_sort_key)]
+    st.session_state["_drive_file_ids"] = file_ids
     st.session_state["_quarters_cache"] = out
     return out
 
@@ -690,12 +794,16 @@ def _save_year(name):
                            for q in _full["quarter"]]
     sidecar = {"name": name, "saved": datetime.now().strftime("%Y-%m-%d"),
                "headlines": _quarter_headlines(compute_metrics(_full))}
-    _gh_write_file(f"quarters/{name}.csv", _out.to_csv(index=False),
-                   f"Save year {name}")
-    _gh_write_file(f"quarters/{name}.json", json.dumps(sidecar, indent=2),
-                   f"Save year {name} headlines")
+    _csv_id = _drive_write_file(f"{name}.csv", _out.to_csv(index=False),
+                                "text/csv")
+    _json_id = _drive_write_file(f"{name}.json",
+                                 json.dumps(sidecar, indent=2),
+                                 "application/json")
+    _file_ids = st.session_state.setdefault("_drive_file_ids", {})
+    _file_ids[f"{name}.csv"] = _csv_id
+    _file_ids[f"{name}.json"] = _json_id
     # The saved-years list is cached for the visit; update that cache
-    # in place so the rerun after saving does not re-read GitHub.
+    # in place so the rerun after saving does not re-read Drive.
     _cached_list = st.session_state.get("_quarters_cache")
     if _cached_list is not None:
         _entry = {"name": name, "saved": sidecar["saved"],
@@ -713,7 +821,9 @@ def _load_saved(name, quarters):
     saved year before it, and a saved quarter against the saved
     quarter before it (crossing the year boundary), from the saved
     headline figures."""
-    csv_text = _gh_read_file(f"quarters/{name}.csv")
+    csv_text = _drive_read_file(
+        f"{name}.csv",
+        (st.session_state.get("_drive_file_ids") or {}).get(f"{name}.csv"))
     if csv_text is None:
         raise _QuarterStoreError("missing")
     prepared, err = prepare_staff_list(pd.read_csv(io.StringIO(csv_text)))
@@ -766,7 +876,7 @@ def _annual_overview(year, year_quarters):
     figures in quarter order, then the change from the first saved
     quarter of the year to the last. Read from the saved headline
     figures only — it never replaces the staff list on screen;
-    clicking a quarter is still how a quarter is loaded."""
+    pulling a quarter up from the dropdown is still how a quarter is loaded."""
     st.markdown(f"**{year} as a whole**")
     def _move(a, b):
         d = b - a
@@ -777,7 +887,7 @@ def _annual_overview(year, year_quarters):
     for q in year_quarters:
         h = q.get("headlines")
         if not h:
-            st.markdown(f"- **{q['name']}** — the headline figures were not stored with this quarter; click the quarter itself to look at it.")
+            st.markdown(f"- **{q['name']}** — the headline figures were not stored with this quarter; pull the quarter itself up from the dropdown to look at it.")
             continue
         _with_figures.append(q)
         st.markdown(f"- **{q['name']}** — {int(h['people']):,} people; starting gap {float(h['starting_gap_pct']):.1f}%; gap left after fair reasons {float(h['leftover_gap_pct']):.1f}%; flagged groups (leftover gap 5% or bigger): {int(h['flagged_groups'])}; cost to fix {fmt(float(h['fix_cost']))}.")
@@ -786,22 +896,58 @@ def _annual_overview(year, year_quarters):
         _a, _b = _first["headlines"], _last["headlines"]
         st.write(f"**Change across {year}, {_first['name']} to {_last['name']}:** starting gap {float(_a['starting_gap_pct']):.1f}% → {float(_b['starting_gap_pct']):.1f}% ({_move(float(_a['starting_gap_pct']), float(_b['starting_gap_pct']))}); gap left after fair reasons {float(_a['leftover_gap_pct']):.1f}% → {float(_b['leftover_gap_pct']):.1f}% ({_move(float(_a['leftover_gap_pct']), float(_b['leftover_gap_pct']))}); flagged groups {int(_a['flagged_groups'])} → {int(_b['flagged_groups'])}; cost to fix {fmt(float(_a['fix_cost']))} → {fmt(float(_b['fix_cost']))}.")
 
+def _on_saved_year_pick():
+    """The saved-year dropdown's on-change: picking a year pulls it
+    up as the working dataset (Melissa, Dec 12 — upload 2026, then
+    drop down and pull 2024 up). Picking a year 'as a whole' shows
+    that year's saved quarters together without replacing the staff
+    list on screen; picking the neutral first option loads nothing."""
+    pick = st.session_state.get("saved_year_pick") or ""
+    if not pick:
+        st.session_state.pop("annual_year", None)
+        return
+    if pick.startswith("annual:"):
+        try:
+            st.session_state["annual_year"] = int(pick.split(":", 1)[1])
+        except ValueError:
+            pass
+        # Remember what was on screen when the overview was picked,
+        # so a different file taking over clears it (see the section).
+        st.session_state["_annual_pick_basis"] = (
+            st.session_state.get("dataset"),
+            st.session_state.get("active_upload_id"),
+            st.session_state.get("active_quarter"))
+        return
+    quarters = st.session_state.get("_quarters_cache") or []
+    try:
+        _load_saved(pick, quarters)
+    except _QuarterStoreError:
+        st.session_state["_saved_year_load_error"] = (
+            "That could not be loaded just now — the app still works "
+            "from the file on screen. Try again in a few minutes.")
+        st.session_state["saved_year_pick"] = \
+            st.session_state.get("active_quarter") or ""
+    else:
+        st.session_state.pop("annual_year", None)
+
 def _years_quarters_section():
     """Page 1's Years and quarters section, inside 'Put your numbers
-    in'. Order (Melissa, Dec 11): the heading and how it works, then
-    the ONE save control — 'Save this file' with its Year field —
-    then the saved years grouped by year, each a button that loads
-    it. The quarter picker is NOT here: it sits with the numbers it
-    changes, immediately above the Your-numbers panel (see
-    _quarter_picker). Saving is annual, offered only for a file the
-    visitor brought — never the built-in company — and only ever on
-    the save click; the whole year file is kept, whichever quarter
-    is on screen. Nothing is saved on its own."""
+    in'. Order (Melissa, Dec 11-12): the heading and how it works,
+    then the ONE save control — 'Save this file' with its Year
+    field — then the saved confirmation, then the saved-year
+    dropdown that pulls a year up. The quarter picker is NOT here:
+    it sits with the numbers it changes, immediately above the
+    Your-numbers panel (see _quarter_picker). Saving is annual,
+    offered only for a file the visitor brought — never the
+    built-in company — and only ever on the save click; the whole
+    year file is kept, whichever quarter is on screen. Nothing is
+    saved on its own. Saved years sit in the Google Drive folder
+    named in the how-it-works line, where anyone invited can find
+    them."""
     st.markdown("#### Years and quarters")
-    st.write("Look at results by year or by quarter. The app reads the quarter from the staff list itself — a Quarter column saying Q1, Q2, Q3 or Q4 beside each person. Save once a year and that year stays in the cloud, ready for everyone invited to open. Clicking a saved year loads it and every page works from it.")
-    token, _repo = _data_repo_config()
-    if not token:
-        st.write("Saving years and quarters is not switched on yet — each file works for this visit only.")
+    st.write("Look at results by year or by quarter. The app reads the quarter from the staff list itself — a Quarter column saying Q1, Q2, Q3 or Q4 beside each person. Save once a year and that year is kept in the Google Drive folder \u201cPay Equity \u2014 Saved Years\u201d, ready for everyone invited to open. Pull a saved year up from the dropdown below and every page works from it.")
+    if _drive_config() is None:
+        st.write("Saving years is not set up yet — each file works for this visit only.")
         return
     try:
         quarters = _list_saved_quarters()
@@ -814,7 +960,7 @@ def _years_quarters_section():
         if "quarter_name" not in st.session_state:
             st.session_state["quarter_name"] = str(datetime.now().year)
         st.text_input("Year", key="quarter_name",
-                      help="The year this staff list belongs to. Saving is once a year, and the saved year stays in the cloud for everyone invited to open.")
+                      help="The year this staff list belongs to. Saving is once a year, and the saved year is kept in the Google Drive folder \u201cPay Equity \u2014 Saved Years\u201d for everyone invited to open.")
         _name = str(st.session_state.get("quarter_name") or "").strip()
         _existing = {q["name"] for q in quarters}
         if st.session_state.get("_quarter_replace_confirm") == _name and _name:
@@ -826,7 +972,7 @@ def _years_quarters_section():
                     st.write("That could not be saved just now — nothing was changed. Try again in a few minutes.")
                 else:
                     st.session_state.pop("_quarter_replace_confirm", None)
-                    st.session_state["_quarter_saved_msg"] = f"**Saved. {_name} now holds the file on screen.**"
+                    st.session_state["_quarter_saved_msg"] = f"**Saved. {_name} now holds the file on screen, in the Google Drive folder \u201cPay Equity \u2014 Saved Years\u201d.**"
                     st.rerun()
         elif st.button("Save this file", key="quarter_save_btn"):
             if not _YEAR_NAME_OK.match(_name):
@@ -840,47 +986,70 @@ def _years_quarters_section():
                 except _QuarterStoreError:
                     st.write("That could not be saved just now — nothing was changed. Try again in a few minutes.")
                 else:
-                    st.session_state["_quarter_saved_msg"] = f"**Saved as {_name}. It is in the list below, ready for everyone invited to open.**"
+                    st.session_state["_quarter_saved_msg"] = f"**Saved as {_name}, in the Google Drive folder \u201cPay Equity \u2014 Saved Years\u201d. Pull it up from the dropdown below whenever you want it.**"
                     st.rerun()
     if st.session_state.get("_quarter_saved_msg"):
         st.write(st.session_state.pop("_quarter_saved_msg"))
-    if quarters:
-        st.markdown("***Click a saved year to look at it — every page works itself out from that year's staff list.***")
-    active = st.session_state.get("active_quarter")
-    # Grouped by year, newest year first; within a year the annual
-    # entry first, then any saved quarters in order.
+    if st.session_state.get("_saved_year_load_error"):
+        st.write(st.session_state.pop("_saved_year_load_error"))
+    if not quarters:
+        return
+    # The dropdown: saved years newest first — within a year the
+    # annual entry first, then any quarters an older build saved,
+    # then that year as a whole. The neutral first option loads
+    # nothing.
+    _options = [""]
+    _labels = {"": "Pick a saved year"}
     _years = {}
     for q in quarters:
         parts = _saved_name_parts(q["name"])
         _years.setdefault(parts[0] if parts else None, []).append(q)
     for year in sorted((y for y in _years if y is not None), reverse=True) + \
             ([None] if None in _years else []):
-        if year is not None:
-            st.markdown(f"**{year}**")
-        for q in _years[year]:
+        _entries = sorted(_years[year],
+                          key=lambda q: _quarter_sort_key(q["name"]))
+        for q in _entries:
             parts = _saved_name_parts(q["name"])
             _what = f"{year} — the year" if parts and parts[1] is None else q["name"]
-            label = _what + (f", saved {q['saved']}" if q.get("saved") else "")
-            if q["name"] == active and _upload_is_active():
-                st.write(f"**Look at {label} — on screen now.**")
-            elif st.button(f"Look at {label}", key=f"quarter_load_{q['name']}"):
-                try:
-                    _load_saved(q["name"], quarters)
-                except _QuarterStoreError:
-                    st.write("That could not be loaded just now — the app still works from the file on screen. Try again in a few minutes.")
-                else:
-                    st.rerun()
+            _options.append(q["name"])
+            _labels[q["name"]] = _what + \
+                (f", saved {q['saved']}" if q.get("saved") else "")
         # The whole year together, from the saved headline figures,
         # when quarters of that year were saved by an older build.
-        _year_quarters = [q for q in _years[year]
+        if year is not None and any(
+                _saved_name_parts(q["name"])
+                and _saved_name_parts(q["name"])[1] is not None
+                for q in _entries):
+            _options.append(f"annual:{year}")
+            _labels[f"annual:{year}"] = f"{year} as a whole"
+    # Keep the dropdown honest: it names the saved year on screen,
+    # so once a different file takes over it goes back to neutral —
+    # and picking that year again pulls it up again.
+    _pick = st.session_state.get("saved_year_pick") or ""
+    _basis = (st.session_state.get("dataset"),
+              st.session_state.get("active_upload_id"),
+              st.session_state.get("active_quarter"))
+    if _pick not in _options or (
+            _pick and not _pick.startswith("annual:")
+            and _pick != st.session_state.get("active_quarter")) or (
+            _pick.startswith("annual:")
+            and st.session_state.get("_annual_pick_basis") != _basis):
+        st.session_state["saved_year_pick"] = ""
+        if _pick.startswith("annual:"):
+            st.session_state.pop("annual_year", None)
+    st.markdown("***Pull up a saved year from the dropdown — every page works itself out from that year's staff list.***")
+    st.selectbox("Saved year — pick one to pull it up", _options,
+                 key="saved_year_pick",
+                 format_func=lambda v: _labels.get(v, v),
+                 on_change=_on_saved_year_pick)
+    _annual = st.session_state.get("annual_year")
+    if _annual is not None:
+        _year_quarters = [q for q in quarters
                           if _saved_name_parts(q["name"])
+                          and _saved_name_parts(q["name"])[0] == _annual
                           and _saved_name_parts(q["name"])[1] is not None]
-        if year is not None and _year_quarters:
-            if st.button(f"Look at {year} as a whole", key=f"quarter_year_{year}"):
-                st.session_state["annual_year"] = \
-                    None if st.session_state.get("annual_year") == year else year
-            if st.session_state.get("annual_year") == year:
-                _annual_overview(year, _year_quarters)
+        if _year_quarters:
+            _annual_overview(_annual, _year_quarters)
 
 def _quarter_picker():
     """The Whole year / Q1-Q4 picker, immediately above the
