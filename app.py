@@ -4026,12 +4026,17 @@ def _put_your_numbers_in():
         "Base pay": _sample.base_salary.map(fmt), "Bonus": _sample.bonus.map(fmt),
         "Stock (4-year award)": _sample.equity_grant_value.map(fmt), "Overtime": _sample.overtime.map(fmt),
         "Gender": _sample.gender, "Race": _sample.race_ethnicity,
-        "Time in job (years)": _sample.tenure_years, "Performance (1\u20135)": _sample.performance,
+        "Time in job (years)": _sample.tenure_years.map(lambda v: f"{float(v):.1f}"),
+        "Performance (1\u20135)": _sample.performance.map(lambda v: f"{float(v):.0f}"),
         "Range low end": _sample.band_min.map(fmt), "Range middle": _sample.band_mid.map(fmt),
         "Range top end": _sample.band_max.map(fmt),
         "Team": _sample.department, "Budget code": _sample.cost_center,
         "Quarter": ["Q1", "Q2", "Q3", "Q4"][:len(_sample)]})
-    st.dataframe(_sample_show, use_container_width=True, hide_index=True)
+    st.dataframe(_sample_show, use_container_width=True, hide_index=True,
+                 column_config={c: st.column_config.TextColumn(c, alignment="right")
+                                for c in ("Base pay", "Bonus", "Stock (4-year award)", "Overtime",
+                                          "Time in job (years)", "Performance (1\u20135)",
+                                          "Range low end", "Range middle", "Range top end")})
     st.file_uploader("Drop your staff list here (same columns)", type=["csv", "xlsx"],
                      key="staff_upload", on_change=_activate_upload)
     # The save control sits right here, directly below the upload
@@ -4582,7 +4587,9 @@ def page_fairpay():
         # left with the words of the table, not far right with the
         # figures.
         tri_show["Difference in years in the job (men minus women)"] = tri_show["Difference in years in the job (men minus women)"].map(lambda v: f"{float(v):.1f}")
-        st.dataframe(tri_show, use_container_width=True)
+        st.dataframe(tri_show, use_container_width=True,
+                     column_config={"Pay gap (%)": st.column_config.NumberColumn(
+                         "Pay gap (%)", format="%.1f%%", alignment="right")})
     elif not len(gender_flag_cells()):
         # No cell in this file meets the minimum sizes, so there is no
         # table to show — one plain line instead of a bare empty table.
@@ -4734,7 +4741,9 @@ def page_fairpay():
             "Starting gap compared with everyone (%)": _rg.group.map(
                 lambda g: _signed_pct(round(_start_gap[g], 1))),
             "Gap left after fair reasons, compared with everyone (%)": _rg.leftover_gap_pct.map(_signed_pct)})
-        st.dataframe(_rg_show, use_container_width=True, hide_index=True)
+        st.dataframe(_rg_show, use_container_width=True, hide_index=True,
+                     column_config={c: st.column_config.TextColumn(c, alignment="right")
+                                    for c in _rg_show.columns[2:]})
         if len(_rg) > 1:
             _worst = _rg.leftover_gap_pct.abs().max()
             st.write(f"**What this shows:** with fair reasons held equal, race gaps compared with the company as a whole are near zero — biggest {_worst:.1f} points either way, next to {M['adjusted_gap_pct']:.1f}% for women versus men. Starting differences come from the mix of jobs, levels and locations — so who gets hired and promoted into which jobs still matters, even when pay for the same work is fair.")
@@ -4870,8 +4879,10 @@ def page_offer():
     with col2: b2,t2,e2=offer("Offer B", int(round(_tmid)), _aim, _stock4)
     st.write(f"**Total pay package in year 1 \u2014 A: {fmt(t1)} vs B: {fmt(t2)}.** Stock is earned over 4 years (vesting: 25% a year, nothing in the first year \u2014 a 1-year cliff). A's {fmt(e1)} award is about {fmt(e1/4)} a year once it starts paying out; B's {fmt(e2)} award is about {fmt(e2/4)} a year.")
     scen=pd.DataFrame({"What happens to the stock value":["Falls by half (bad case)","Stays as expected (middle case)","Doubles (good case)"],
-                       "Offer A \u2014 stock award over 4 years":[e1*.5,e1,e1*2],"Offer B \u2014 stock award over 4 years":[e2*.5,e2,e2*2]})
-    st.dataframe(scen, use_container_width=True); st.caption("Simple what-if cases if the stock is worth less or more, including dilution (new shares make each share a smaller slice of the company). Not predictions. Totals are before tax; get personal tax advice.")
+                       "Offer A \u2014 stock award over 4 years":[fmt(e1*.5),fmt(e1),fmt(e1*2)],"Offer B \u2014 stock award over 4 years":[fmt(e2*.5),fmt(e2),fmt(e2*2)]})
+    st.dataframe(scen, use_container_width=True, hide_index=True,
+                 column_config={c: st.column_config.TextColumn(c, alignment="right")
+                                for c in scen.columns[1:]}); st.caption("Simple what-if cases if the stock is worth less or more, including dilution (new shares make each share a smaller slice of the company). Not predictions. Totals are before tax; get personal tax advice.")
     st.markdown("#### Offer Checker")
     st.write("Type the planned salary for the job above. The label below is the result.")
     of, ol, oloc = _job_fam, _job_level, _job_loc
@@ -5263,7 +5274,8 @@ def page_merit():
                 st.session_state["fam_alloc_view"] = "chart"
                 st.rerun()
             st.dataframe(pd.DataFrame({"Kind of job":_fam_alloc.family, "Fix money":_fam_alloc.planned_raise.map(fmt)}),
-                         use_container_width=True, hide_index=True)
+                         use_container_width=True, hide_index=True,
+                         column_config={"Fix money": st.column_config.TextColumn("Fix money", alignment="right")})
             st.write("Person-by-person raises are in the fix list; this table adds them by kind of job.")
         else:
             if st.button("If you want to see it as a table, click here", key="fam_alloc_toggle"):
@@ -5551,7 +5563,8 @@ def page_leader():
         _bridge = pd.DataFrame({
             "Piece of the cost": _bridge_labels,
             "Money": [fmt(v) for v in _bridge_values]})
-        st.dataframe(_bridge, use_container_width=True, hide_index=True)
+        st.dataframe(_bridge, use_container_width=True, hide_index=True,
+                     column_config={"Money": st.column_config.TextColumn("Money", alignment="right")})
     else:
         if st.button("If you want to see it as a table, click here", key="bridge_toggle"):
             st.session_state["bridge_view"] = "table"
@@ -5571,7 +5584,9 @@ def page_leader():
         "New total people cost": [fmt(new_cost), fmt(sc_b["total"])],
         "Share of money taken in": [f"{new_cost/rev*100:.1f}%", f"{sc_b['total']/rev*100:.1f}%"],
         "Change from today": [fmt(new_cost-M["total_labor_cost"]), fmt(sc_b["total"]-M["total_labor_cost"])]})
-    st.dataframe(_side, use_container_width=True, hide_index=True)
+    st.dataframe(_side, use_container_width=True, hide_index=True,
+                 column_config={c: st.column_config.TextColumn(c, alignment="right")
+                                for c in _side.columns[1:]})
     if PRIOR is None:
         st.write(f"**Last cycle:** your file is one staff list, so no comparison. Left alone, the fair-pay problems put about {fmt(DO_NOTHING_COST)} at risk from people leaving over pay (Overview page).")
     else:
@@ -5667,19 +5682,26 @@ def page_money():
     bud=df.groupby("cost_center").fully_loaded.sum().reset_index().rename(columns={"fully_loaded":"forecast"})
     bud["budget"]=bud.forecast*np.linspace(0.94,1.06,len(bud))
     bud["variance_pct"]=((bud.forecast-bud.budget)/bud.budget*100).round(1)
-    bud_show=bud.rename(columns={"cost_center":"Team","forecast":"Actual cost","budget":"Planned budget","variance_pct":"Difference (%)"})[["Team","Planned budget","Actual cost","Difference (%)"]]
+    bud_show=pd.DataFrame({"Team": bud.cost_center,
+                           "Planned budget": bud.budget.map(fmt),
+                           "Actual cost": bud.forecast.map(fmt),
+                           "Difference (%)": bud.variance_pct.map(lambda v: f"{float(v):.1f}%")})
     st.write("Each team vs its planned budget (planned budgets worked out from the forecast).")
-    # Number columns stay numbers so all three align the same way
-    # (right); Team stays left (Dec 10 review).
+    # Money and percent columns are formatted before they reach the
+    # table (whole dollars with commas, one-decimal percents) and
+    # right-aligned; Team stays left. (The printf-style column
+    # format was not honored by the frontend and raw decimals
+    # showed, e.g. 76973913.621.)
     st.dataframe(bud_show, use_container_width=True, hide_index=True,
-                 column_config={"Planned budget": st.column_config.NumberColumn("Planned budget", format="$%,.0f"),
-                                "Actual cost": st.column_config.NumberColumn("Actual cost", format="$%,.0f"),
-                                "Difference (%)": st.column_config.NumberColumn("Difference (%)", format="%.1f%%")})
+                 column_config={c: st.column_config.TextColumn(c, alignment="right")
+                                for c in ("Planned budget", "Actual cost", "Difference (%)")})
     st.caption("A cost center is the budget code a team's costs are charged to. Difference (%) — the variance — is expected cost vs planned budget.")
     st.markdown("#### The year in quarters")
     _q = M["total_labor_cost"]/4
     st.dataframe(pd.DataFrame({"Quarter":["Quarter 1","Quarter 2","Quarter 3","Quarter 4"],
-                               "People cost (even split of the year)":[fmt(_q)]*4}), use_container_width=True, hide_index=True)
+                               "People cost (even split of the year)":[fmt(_q)]*4}), use_container_width=True, hide_index=True,
+                 column_config={"People cost (even split of the year)": st.column_config.TextColumn(
+                     "People cost (even split of the year)", alignment="right")})
     st.write("The yearly total split evenly by four. Raises starting part-way through the year change their quarters — see the Yearly Pay Raises page.")
     annual_grant_shares = M["stock_yearly_dollars"]/SHARE_PRICE  # derived from the real grant data, at the stated share price
     if annual_grant_shares > 0:
