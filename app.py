@@ -1131,8 +1131,16 @@ def _quarter_picker():
     _present = []
     if _upload_is_active():
         _present = _quarters_in(st.session_state["upload_bundle"]["full_df"])
+    # Always present (Melissa, said three times): heading + dropdown
+    # on Page 1 whether or not the file on screen has quarters.
+    st.markdown("#### Look at the whole year or by quarter")
     if not _present:
-        st.write("Quarters appear when the staff list has a Quarter column. Then you can view one quarter, or the whole year.")
+        st.session_state["quarter_view_pick"] = "Whole year"
+        st.selectbox("Look at the whole year or by quarter",
+                     ["Whole year", "Q1", "Q2", "Q3", "Q4"],
+                     key="quarter_view_pick", disabled=True,
+                     label_visibility="collapsed")
+        st.write("Quarters show when the staff list has a Quarter column.")
         return
     _options = ["Whole year"] + [f"Q{_q}" for _q in _present]
     _view = st.session_state.get("quarter_view")
@@ -1144,7 +1152,7 @@ def _quarter_picker():
     if st.session_state.get("quarter_view_pick") != _current:
         st.session_state["quarter_view_pick"] = _current
     st.selectbox("Look at the whole year or by quarter", _options,
-                 key="quarter_view_pick",
+                 key="quarter_view_pick", label_visibility="collapsed",
                  on_change=_on_quarter_pick)
 
 def _upload_is_active():
@@ -4186,7 +4194,8 @@ def _your_numbers_panel():
     stat_card(_yc[3], "Starting gap:", f"{M['raw_gap_pct']:.1f}%")
     _yc2 = st.columns(4)
     stat_card(_yc2[0], "Gap left after fair reasons:", f"{M['adjusted_gap_pct']:.1f}%", "the leftover gap — women paid less than men" if M['adjusted_gap_pct'] >= 0 else "the leftover gap — men paid less than women")
-    stat_card(_yc2[1], "Groups where women are paid 5% or more less than men, after fair reasons:", f"{len(M['triage'])}")
+    _line = _flag_line()
+    stat_card(_yc2[1], f"Groups where women are paid {_line}% or more less than men, after fair reasons:", f"{len(_triage_at_line(_line))}")
     stat_card(_yc2[2], "People below the low end of their range:", f"{M['below_min_n']:,}")
     stat_card(_yc2[3], "Cost to fix:", fmt(M["cost_to_fix"]))
     if not _b["bands_from_file"]:
@@ -4359,10 +4368,12 @@ def page_overview():
         stat_card(_xc[2], "People paid inside their range:", f"{M['pct_in_band']:.1f}%")
         st.caption("“Total cost” is fully loaded: pay plus benefits, taxes, and other employer costs on top.")
         st.caption(LOAD_DISCLOSURE)
-        _xc2 = st.columns(3)
+        _xc2 = st.columns(4)
+        _line = _flag_line()
         stat_card(_xc2[0], "Starting gap:", f"{M['raw_gap_pct']:.1f}%")
         stat_card(_xc2[1], "Gap left after fair reasons:", f"{M['adjusted_gap_pct']:.1f}%", "the leftover gap — women paid less than men" if M['adjusted_gap_pct'] >= 0 else "the leftover gap — men paid less than women")
-        stat_card(_xc2[2], "Cost to fix:", fmt(M["cost_to_fix"]))
+        stat_card(_xc2[2], f"Groups where women are paid {_line}% or more less than men, after fair reasons:", f"{len(_triage_at_line(_line))}")
+        stat_card(_xc2[3], "Cost to fix:", fmt(_cost_at_line(_line)))
     # Evidence first, conclusions after: the five things and the
     # findings come after the headline numbers they come from.
     _five_things_block()
@@ -4817,16 +4828,9 @@ def page_fairpay():
         # No group reaches the 30 people the check needs before it shows
         # a company-wide figure — a plain line, never a bare empty table.
         st.write("No group in this file has 30 people, so no company-wide figure shows here.")
-    _trigger = M["triage"][M["triage"].action.isin(["Adjust","Justify"])] if len(M["triage"]) else M["triage"]
-    st.markdown("#### Joint pay reviews — Europe and other countries")
+    st.markdown("#### Joint pay reviews in other countries")
     st.write("A joint pay review means the company and worker representatives go through a group's pay together and agree what to fix.")
-    if len(_trigger) == 1:
-        _trig_line = "Here, 1 group is in that position."
-    elif len(_trigger):
-        _trig_line = f"Here, {len(_trigger)} groups are in that position."
-    else:
-        _trig_line = "Here, no groups are in that position."
-    st.write(f"In Europe, a leftover gap of 5% or bigger that fair reasons can't explain can trigger a joint pay review, with reporting from June 2027 for larger employers — that duty applies only if the company employs people in Europe. {_trig_line}")
+    st.write("In Europe, a leftover gap that fair reasons can't explain can trigger a joint pay review, with reporting from June 2027 for larger employers — that duty applies only if the company employs people in Europe.")
     st.write("Other countries have their own versions: Australia and Japan, for example, require large employers to report gender pay gaps, each in their own way — this app doesn't check those rules. This is general information, not legal advice.")
     nav_buttons("3. Fair Pay & Open Pay Ranges")
 
