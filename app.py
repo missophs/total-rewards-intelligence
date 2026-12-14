@@ -1521,6 +1521,39 @@ def bands_box():
      "<li><strong>Honest note:</strong> built by this formula, not bought from a salary survey. In use, starting middles come from survey data; this shape stays.</li>"
      "</ul>"
      "</div>", unsafe_allow_html=True)
+    # Click to SEE the bands themselves (Melissa, Dec 14): the box above
+    # explains how they were built; this opens the full table for the
+    # staff list on screen, with an X to get out.
+    if "show_pay_bands" not in st.session_state:
+        st.session_state["show_pay_bands"] = False
+    def _toggle_bands():
+        st.session_state["show_pay_bands"] = not st.session_state["show_pay_bands"]
+    def _close_bands():
+        st.session_state["show_pay_bands"] = False
+    click_line("Click the button under this box to see the pay bands themselves — every kind of job, every level. Click the ✕ to close them.")
+    st.button("Hide the pay bands" if st.session_state["show_pay_bands"] else "See the pay bands",
+              key="see_pay_bands_btn", on_click=_toggle_bands, use_container_width=True)
+    if st.session_state["show_pay_bands"]:
+        _head, _x = st.columns([6, 1])
+        _head.markdown("#### The pay bands — every kind of job, every level")
+        _x.button("✕ Close", key="close_pay_bands_btn", on_click=_close_bands,
+                  use_container_width=True)
+        st.write("These are the ranges in the staff list on screen now. Where people in the same kind of job and level work in different locations, their ranges differ, so each line shows the middle range of that group.")
+        _g = (df.groupby(["family", "level"])
+                .agg(low=("band_min", "median"), middle=("band_mid", "median"),
+                     top=("band_max", "median"), people=("band_min", "size"))
+                .reset_index())
+        _fam_order = {f: i for i, f in enumerate(FAMILIES)}
+        _g = _g.assign(_fo=_g["family"].map(_fam_order).fillna(99)) \
+               .sort_values(["_fo", "family", "level"])
+        _bands_tbl = pd.DataFrame({
+            "Kind of job": _g["family"].values,
+            "Level": [f"Level {int(v)}" for v in _g["level"].values],
+            "Low end": [fmt(v) for v in _g["low"].values],
+            "Middle": [fmt(v) for v in _g["middle"].values],
+            "Top end": [fmt(v) for v in _g["top"].values],
+            "People in this group": [f"{int(v):,}" for v in _g["people"].values]})
+        st.dataframe(_bands_tbl, use_container_width=True, hide_index=True)
 
 def near_flag_groups():
     """Gender groups (same kind of job, same level, at least 8 women and 8
