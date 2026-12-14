@@ -141,7 +141,10 @@ st.markdown("""
      earlier pass that only set rem font-size/padding on the button
      itself left the live button ~620x110px with ~36px text. */
   .st-key-askchat_btn_wrap{
-    position:fixed; right:22px; bottom:22px; z-index:1000001; width:fit-content;
+    /* Bottom offset clears Streamlit Cloud's owner "Manage app" pill in
+       the bottom-right corner, which is drawn by the hosting page and
+       can cover this button (Dec 14, 2026). */
+    position:fixed; right:22px; bottom:76px; z-index:1000001; width:fit-content;
   }
   .st-key-askchat_btn_wrap [data-testid="stButton"]{
     width:fit-content !important;
@@ -179,6 +182,19 @@ st.markdown("""
   [data-testid="stDataFrameToolbar"]{ display:none !important; }
   [data-testid="stElementToolbar"]{ display:none !important; }
   [data-testid="stHeaderActionElements"]{ display:none !important; }
+  /* Streamlit's own chrome — owner toolbar/status/menu/footer and the
+     Cloud "Manage app" / viewer-badge containers — hidden so nothing
+     of the framework's covers app content or the Ask button in the
+     bottom-right corner (Dec 14, 2026). App content and the chat
+     button/panel use none of these selectors. */
+  [data-testid="stToolbar"], [data-testid="stDecoration"],
+  [data-testid="stStatusWidget"], [data-testid="stHeader"],
+  [data-testid="stAppDeployButton"], [data-testid="stManageAppButton"],
+  [data-testid="manage-app-button"], .stAppToolbar, .stDeployButton,
+  #MainMenu, footer,
+  [class*="viewerBadge"], [class*="manageApp"], [class*="ManageApp"]{
+    display:none !important;
+  }
   [data-testid="stAppViewContainer"] h1 a, [data-testid="stAppViewContainer"] h2 a,
   [data-testid="stAppViewContainer"] h3 a, [data-testid="stAppViewContainer"] h4 a,
   [data-testid="stAppViewContainer"] h5 a, [data-testid="stAppViewContainer"] h6 a{
@@ -190,7 +206,7 @@ st.markdown("""
      Ask Chat button below it) instead of the panel popping in and out
      of existence. Exit runs the same way entrance did. */
   .st-key-askchat_panel_wrap{
-    position:fixed; right:22px; bottom:80px; z-index:1000000;
+    position:fixed; right:22px; bottom:134px; z-index:1000000;
     width:min(440px, 94vw); max-height:72vh; overflow-y:auto;
     background:#ffffff; border:1px solid var(--nb-line);
     border-left:6px solid var(--nb-blue); border-radius:12px;
