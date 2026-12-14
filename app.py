@@ -1495,6 +1495,42 @@ def _html_bold(text):
     import re as _re
     return _re.sub(r"\*\*(.+?)\*\*", r"<strong>\1</strong>", text)
 
+def pay_bands_panel(state_key="show_pay_bands", btn_key="see_pay_bands_btn",
+                    close_key="close_pay_bands_btn"):
+    """See-the-pay-bands link/button + panel, shared by Page 1 and the
+    Jobs page (Melissa, Dec 14): click it and the pay bands open right
+    there — every kind of job, every level, from the staff list on
+    screen — and the X closes them. Same table in both places."""
+    if state_key not in st.session_state:
+        st.session_state[state_key] = False
+    def _toggle_bands():
+        st.session_state[state_key] = not st.session_state[state_key]
+    def _close_bands():
+        st.session_state[state_key] = False
+    st.button("Hide the pay bands" if st.session_state[state_key] else "See the pay bands",
+              key=btn_key, on_click=_toggle_bands, use_container_width=True)
+    if st.session_state[state_key]:
+        _head, _x = st.columns([6, 1])
+        _head.markdown("#### The pay bands — every kind of job, every level")
+        _x.button("✕ Close", key=close_key, on_click=_close_bands,
+                  use_container_width=True)
+        st.write("These are the ranges in the staff list on screen now. Where people in the same kind of job and level work in different locations, their ranges differ, so each line shows the middle range of that group.")
+        _g = (df.groupby(["family", "level"])
+                .agg(low=("band_min", "median"), middle=("band_mid", "median"),
+                     top=("band_max", "median"), people=("band_min", "size"))
+                .reset_index())
+        _fam_order = {f: i for i, f in enumerate(FAMILIES)}
+        _g = _g.assign(_fo=_g["family"].map(_fam_order).fillna(99)) \
+               .sort_values(["_fo", "family", "level"])
+        _bands_tbl = pd.DataFrame({
+            "Kind of job": _g["family"].values,
+            "Level": [f"Level {int(v)}" for v in _g["level"].values],
+            "Low end": [fmt(v) for v in _g["low"].values],
+            "Middle": [fmt(v) for v in _g["middle"].values],
+            "Top end": [fmt(v) for v in _g["top"].values],
+            "People in this group": [f"{int(v):,}" for v in _g["people"].values]})
+        st.dataframe(_bands_tbl, use_container_width=True, hide_index=True)
+
 def bands_box():
     """How the pay bands were built — and where they came from. Shown ONLY
     at the top of the Jobs page — the bands live in exactly one place in
@@ -1524,36 +1560,8 @@ def bands_box():
     # Click to SEE the bands themselves (Melissa, Dec 14): the box above
     # explains how they were built; this opens the full table for the
     # staff list on screen, with an X to get out.
-    if "show_pay_bands" not in st.session_state:
-        st.session_state["show_pay_bands"] = False
-    def _toggle_bands():
-        st.session_state["show_pay_bands"] = not st.session_state["show_pay_bands"]
-    def _close_bands():
-        st.session_state["show_pay_bands"] = False
     click_line("Click the button under this box to see the pay bands themselves — every kind of job, every level. Click the ✕ to close them.")
-    st.button("Hide the pay bands" if st.session_state["show_pay_bands"] else "See the pay bands",
-              key="see_pay_bands_btn", on_click=_toggle_bands, use_container_width=True)
-    if st.session_state["show_pay_bands"]:
-        _head, _x = st.columns([6, 1])
-        _head.markdown("#### The pay bands — every kind of job, every level")
-        _x.button("✕ Close", key="close_pay_bands_btn", on_click=_close_bands,
-                  use_container_width=True)
-        st.write("These are the ranges in the staff list on screen now. Where people in the same kind of job and level work in different locations, their ranges differ, so each line shows the middle range of that group.")
-        _g = (df.groupby(["family", "level"])
-                .agg(low=("band_min", "median"), middle=("band_mid", "median"),
-                     top=("band_max", "median"), people=("band_min", "size"))
-                .reset_index())
-        _fam_order = {f: i for i, f in enumerate(FAMILIES)}
-        _g = _g.assign(_fo=_g["family"].map(_fam_order).fillna(99)) \
-               .sort_values(["_fo", "family", "level"])
-        _bands_tbl = pd.DataFrame({
-            "Kind of job": _g["family"].values,
-            "Level": [f"Level {int(v)}" for v in _g["level"].values],
-            "Low end": [fmt(v) for v in _g["low"].values],
-            "Middle": [fmt(v) for v in _g["middle"].values],
-            "Top end": [fmt(v) for v in _g["top"].values],
-            "People in this group": [f"{int(v):,}" for v in _g["people"].values]})
-        st.dataframe(_bands_tbl, use_container_width=True, hide_index=True)
+    pay_bands_panel()
 
 def near_flag_groups():
     """Gender groups (same kind of job, same level, at least 8 women and 8
@@ -4455,9 +4463,10 @@ def page_overview():
                 f'margin-bottom:8px;">- {_fb}</div>', unsafe_allow_html=True)
         else:
             _fc2.markdown(f"- {_fb}", unsafe_allow_html=True)
-    st.markdown("**Those pay ranges are on the Jobs, Levels & Career Paths page. ↓**")
-    st.button("See the pay bands \u2192", key="bands_link_btn", on_click=_go_to,
-              args=("2. Jobs, Levels & Career Paths",))
+    st.markdown("**Those pay ranges — click to see the pay bands right here. ↓**")
+    click_line("Click \u201cSee the pay bands\u201d and the pay bands open right here. Click the ✕ to close them.")
+    pay_bands_panel(state_key="show_pay_bands_p1", btn_key="bands_link_btn",
+                    close_key="close_pay_bands_p1_btn")
     trail=pd.DataFrame([{"What we could do":"Put aside the money to fix pay","Numbers behind it":f"Cost to fix {fmt(M['cost_to_fix'])}","Where it stands":"Waiting for a person to decide"},
                         {"What we could do":"Look again at the groups labeled 'Resolve pay inequities'","Numbers behind it":f"{len(M['triage'])} groups with a gap of 5% or bigger","Where it stands":"Waiting for a person to decide"},
                         {"What we could do":"Look at how promotion into level 6 and above is decided","Numbers behind it":f"Women {M['promo_female']:.1f}% vs men {M['promo_male']:.1f}% in level 6+ jobs","Where it stands":"Waiting for a person to decide"}])
