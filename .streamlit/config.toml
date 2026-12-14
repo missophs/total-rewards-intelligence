@@ -1,0 +1,7 @@
+[client]
+# Hide developer options (rerun, clear cache, deploy) from the top-right
+# toolbar/menu for everyone. Note: this does not remove the Community
+# Cloud "Manage app" pill bottom-right — that is drawn by the hosting
+# page for the signed-in owner/developer only; invited viewers never
+# see it, and no config option hides it.
+toolbarMode = "minimal"
