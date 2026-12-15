@@ -1,4 +1,4 @@
-"""Pay Equity & Compensation Intelligence — Northbridge Group (example data).
+"""Fair Pay Check — Northbridge Group (example data).
 Built for Melissa Weiss's demo portfolio. All data is synthetic.
 AI runs locally/deterministically (sklearn/numpy/pandas) — no paid APIs, no LLM keys.
 The system flags and drafts; a human always approves. AI never changes anyone's pay.
@@ -22,7 +22,7 @@ from data_engine import (build_architecture, generate_employees, compute_metrics
                          example_staff_list, prepare_staff_list, compression_group,
                          with_load_factor)
 
-st.set_page_config(page_title="Pay Equity & Compensation Intelligence", layout="wide")
+st.set_page_config(page_title="Fair Pay Check", layout="wide")
 
 # ---------------------------------------------------------------------------
 # Design pass — ONE global style block for the whole app (the design system):
@@ -4024,7 +4024,7 @@ def hero(sentence, kpis):
     for col, kpi in zip(cols, kpis):
         stat_card(col, kpi[0], kpi[1], kpi[2] if len(kpi) > 2 else "")
 
-st.title("Pay Equity & Compensation Intelligence")
+st.title("Fair Pay Check")
 
 def _snap(name, m):
     """One dataset's headline figures, kept so the next dataset loaded
